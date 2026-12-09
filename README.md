@@ -35,6 +35,12 @@ The new roll stands beside the first: e.g. `11 | 24` and `11 | 68`.
 <td valign="top"><img alt="Roll Loot, member" src="images/roll-loot-member.png" width="390"><br>Member, roll closed: the same board without the settings. If you looted or won the item, it names the player to trade with.</td>
 </tr></table>
 
+## Only show winner
+
+The small square left of History, for everyone: one line per item instead of all rolls. While the roll runs it shows the time left and your choice; then the winner, and who to trade with if it is yours. Click again for all rolls.
+
+![Only show winner](images/only-show-winner.png)
+
 ## Loot history
 
 `/pls log`: each drop with its looter and result, grouped by date and time. "Boss only" switches to all loot, "C" clears the log.

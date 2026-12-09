@@ -4,7 +4,7 @@ local ADDON = ...
 PlootS = PlootS or {}
 local PLS = PlootS
 
-PLS.VERSION = "1.2.0"
+PLS.VERSION = "1.2.1"
 PLS.PREFIX  = "PLOOTSH"
 PLS.SEP     = "\001"
 PLS.TTL     = 2400
@@ -465,6 +465,43 @@ function PLS:TopVote(rec)
 	return nil
 end
 
+function PLS:VoteLines(rec, maxLines)
+	local votes = self:SortedVotes(rec)
+	if #votes == 0 then return {} end
+	local tiers, passes = { B = {}, U = {}, O = {} }, 0
+	for _, v in ipairs(votes) do
+		if tiers[v.choice] then
+			local t = tiers[v.choice]
+			t[#t + 1] = v
+		else
+			passes = passes + 1
+		end
+	end
+	local copies = math.max(1, #(rec.ownerList or {}), tonumber(rec.count) or 0)
+	local rolls, sums = {}, {}
+	for _, id in ipairs({ "B", "U", "O" }) do
+		local t = tiers[id]
+		if #t > 0 then
+			if #rolls < copies then
+				for _, v in ipairs(t) do rolls[#rolls + 1] = v end
+			else
+				sums[#sums + 1] = { kind = "sum", choice = id, n = #t }
+			end
+		end
+	end
+	local pass = { kind = "pass", pass = passes, none = math.max(0, self:GroupSize() - #votes) }
+
+	local lines = {}
+	local room = (maxLines or #rolls + #sums + 1) - #sums - 1
+	local keep = #rolls
+	if keep > room then keep = math.max(0, room - 1) end
+	for i = 1, keep do lines[#lines + 1] = { kind = "vote", entry = rolls[i] } end
+	if keep < #rolls then lines[#lines + 1] = { kind = "more", n = #rolls - keep } end
+	for _, s in ipairs(sums) do lines[#lines + 1] = s end
+	lines[#lines + 1] = pass
+	return lines
+end
+
 function PLS:Result(rec)
 	local winners = {}
 	for _, v in ipairs(self:SortedVotes(rec)) do
@@ -490,6 +527,32 @@ function PLS:Result(rec)
 		end
 	end
 	return pairs_
+end
+
+function PLS:WinnerViewText(rec)
+	if not rec then return "" end
+	local me = self:PlayerName()
+	if not rec.closed then
+		local left = math.floor(math.max(0, (rec.expires or 0) - self.Now()) + 0.5)
+		local timer = "Timer remaining: " .. left .. "s"
+		local mine = rec.votes and rec.votes[me]
+		local c = mine and self.BY_ID[mine.choice]
+		if c then return "Selected: " .. c.label .. ", " .. timer end
+		return timer
+	end
+	local res = self:Result(rec)
+	if #res == 0 then return "nobody needs it" end
+	local names, trade = {}, nil
+	for _, p in ipairs(res) do
+		names[#names + 1] = p.winner
+		if p.holder ~= p.winner then
+			if p.holder == me then trade = p.winner
+			elseif p.winner == me then trade = tostring(p.holder) end
+		end
+	end
+	local s = table.concat(names, ", ") .. " won"
+	if trade then s = s .. ", trade " .. trade end
+	return s
 end
 
 function PLS:ResultText(rec)
@@ -1053,6 +1116,7 @@ local DEFAULTS = {
 	logMode    = "boss",
 	logShares  = false,
 	logAccount = false,
+	view       = "rolls",
 	cfgVersion = 5,
 }
 

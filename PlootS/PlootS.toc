@@ -2,7 +2,7 @@
 ## Title: PlootS
 ## Notes: Personal Loot sharing - BIS / Upgrade / OS / Pass with RNG rolls
 ## Author: eysie101
-## Version: 1.2.0
+## Version: 1.2.1
 ## SavedVariables: PlootSDB
 ## DefaultState: enabled
 

@@ -142,6 +142,11 @@ function UI:MakeRow()
 	row.empty:SetTextColor(PLS.P.dim[1], PLS.P.dim[2], PLS.P.dim[3])
 	row.empty:SetText("waiting for the group")
 
+	row.line = row:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+	row.line:SetJustifyH("LEFT")
+	row.line:SetWordWrap(false)
+	row.line:Hide()
+
 	row.strip = CreateFrame("Frame", nil, row)
 	row.strip.bg = Solid(row.strip, "BACKGROUND")
 	row.strip.bg:SetAllPoints(row.strip)
@@ -213,18 +218,21 @@ end
 
 function UI:UpdateRow(row, rec)
 	local showOnly = (PLS:EffectiveMode() == "show")
-	local votes = PLS:SortedVotes(rec)
-	local overflow = #votes > MAXV
-	local shown = overflow and (MAXV - 1) or #votes
-	local lines = overflow and MAXV or shown
-	local listH = math.max(1, lines) * VOTE_H
-	if showOnly and #votes == 0 then listH = 0 end
+	local winner = (not showOnly) and PLS:DB().view == "winner"
+	local mine = rec.votes[PLS:PlayerName()]
+	local winButtons = winner and not rec.closed and not mine
+	local vlines = winner and {} or PLS:VoteLines(rec, MAXV)
+	local listH = winner and VOTE_H or (math.max(1, #vlines) * VOTE_H)
+	if showOnly and #vlines == 0 then listH = 0 end
 	local votesH = listH + (listH > 0 and 6 or 0)
 	local isOwner = (rec.owners and rec.owners[PLS:PlayerName()]) and true or false
 	local many = (rec.count or 1) > 1
-	local showStrip = rec.closed and not showOnly
+	local showStrip = rec.closed and not showOnly and not winner
 	local stripH = showStrip and 26 or 0
-	local actH = showOnly and 8 or (6 + stripH + 21 + (rec.closed and 6 or 21))
+	local actH
+	if showOnly then actH = 8
+	elseif winner then actH = winButtons and (6 + 21 + 6) or 4
+	else actH = 6 + stripH + 21 + (rec.closed and 6 or 21) end
 
 	row.byLabel:SetText(rec.test and "test share by"
 		or (many and (rec.count .. "x looted by") or "looted by"))
@@ -272,55 +280,82 @@ function UI:UpdateRow(row, rec)
 
 	local top = ROWTOP + subExtra
 	local y = -top
-	for i = 1, MAXV do
-		local v = row.votes[i]
-		local entry = (i <= shown) and votes[i] or nil
-		if entry then
-			local c = PLS.BY_ID[entry.choice] or PLS.BY_ID.P
+	local slot = 0
+	row.more:Hide()
+	for _, l in ipairs(vlines) do
+		if l.kind == "more" then
+			row.more:ClearAllPoints()
+			row.more:SetPoint("TOPLEFT", PAD, y)
+			row.more:SetPoint("TOPRIGHT", -PAD, y)
+			row.more:SetText("+" .. l.n .. " more")
+			row.more:Show()
+		else
+			slot = slot + 1
+			local v = row.votes[slot]
+			local nameText, nr, ng, nb, rollText, tagText, c
+			if l.kind == "vote" then
+				c = PLS.BY_ID[l.entry.choice] or PLS.BY_ID.P
+				nameText = PLS.ShortName(l.entry.name, 22)
+				nr, ng, nb = PLS:ClassColor(l.entry.name)
+				rollText = PLS:RollText(rec, l.entry.name)
+				tagText = c.label
+			elseif l.kind == "sum" then
+				c = PLS.BY_ID[l.choice] or PLS.BY_ID.P
+				nameText, nr, ng, nb = c.label, c.r, c.g, c.b
+				rollText, tagText = "", "x" .. l.n
+			else
+				c = PLS.BY_ID.P
+				nameText, nr, ng, nb = "Pass/No answer", PLS.P.muted[1], PLS.P.muted[2], PLS.P.muted[3]
+				rollText, tagText = "", l.pass .. "/" .. l.none
+			end
 			v:SetPoint("TOPLEFT", PAD, y)
 			v:SetPoint("TOPRIGHT", -PAD, y)
 			v.dot:SetVertexColor(c.r, c.g, c.b, 1)
-			v.name:SetText(PLS.ShortName(entry.name, 22))
-			local nr, ng, nb = PLS:ClassColor(entry.name)
+			v.name:SetText(nameText)
 			v.name:SetTextColor(nr, ng, nb)
-			local rollText = PLS:RollText(rec, entry.name)
 			local rollW = math.max(36, #rollText * 7)
 			v.roll:SetPoint("RIGHT", v, "RIGHT", -66 - 6, 0)
 			v.roll:SetWidth(rollW)
 			v.roll:SetText(rollText)
 			v.roll:SetTextColor(PLS.P.text[1], PLS.P.text[2], PLS.P.text[3])
 			v.tag:SetPoint("RIGHT", v, "RIGHT", 0, 0)
-			v.tag:SetText(c.label)
+			v.tag:SetText(tagText)
 			v.tag:SetTextColor(c.r, c.g, c.b)
 			v.name:SetWidth((W - PAD * 2) - 12 - rollW - 66 - 12)
 			v:Show()
-			y = y - VOTE_H
-		else
-			v:Hide()
 		end
+		y = y - VOTE_H
+	end
+	for i = slot + 1, MAXV do row.votes[i]:Hide() end
+
+	row.winnerView = winner
+	if winner then
+		row.line:ClearAllPoints()
+		row.line:SetPoint("TOPLEFT", PAD, -top)
+		row.line:SetPoint("TOPRIGHT", -PAD, -top)
+		local c = (rec.closed and PLS:TopVote(rec)) or (not rec.closed and mine) or nil
+		c = c and PLS.BY_ID[c.choice]
+		if c then
+			row.line:SetTextColor(c.r, c.g, c.b)
+		else
+			row.line:SetTextColor(PLS.P.muted[1], PLS.P.muted[2], PLS.P.muted[3])
+		end
+		row.line:SetText(PLS:WinnerViewText(rec))
+		row.line:Show()
+	else
+		row.line:Hide()
 	end
 
 	local base = top + votesH
 
-	if #votes == 0 then
+	if #vlines == 0 and not winner then
 		row.empty:ClearAllPoints()
 		row.empty:SetPoint("TOPLEFT", PAD, -top)
 		row.empty:SetPoint("TOPRIGHT", -PAD, -top)
 		row.empty:SetText(rec.closed and "no interest" or "waiting for the group")
 		if showOnly then row.empty:Hide() else row.empty:Show() end
-		row.more:Hide()
 	else
 		row.empty:Hide()
-		if overflow then
-			local my = -(top + shown * VOTE_H)
-			row.more:ClearAllPoints()
-			row.more:SetPoint("TOPLEFT", PAD, my)
-			row.more:SetPoint("TOPRIGHT", -PAD, my)
-			row.more:SetText("+" .. (#votes - shown) .. " more")
-			row.more:Show()
-		else
-			row.more:Hide()
-		end
 	end
 
 	if showOnly then
@@ -356,8 +391,12 @@ function UI:UpdateRow(row, rec)
 	end
 
 	local bw = math.floor((W - 2 - PAD * 2 - 3 * 4) / 4)
-	local mine = rec.votes[PLS:PlayerName()]
-	for i = 1, 4 do
+	local nButtons = 4
+	if winner and not winButtons then
+		for i = 1, 4 do row.buttons[i]:Hide() end
+		nButtons = 0
+	end
+	for i = 1, nButtons do
 		local btn = row.buttons[i]
 		btn:ClearAllPoints()
 		btn:SetPoint("TOPLEFT", PAD + (i - 1) * (bw + 4), ay)
@@ -412,6 +451,12 @@ function UI:DrawTimer(row, rec)
 	row.timer:SetPoint("BOTTOMLEFT", 0, 0)
 	row.timer:SetWidth(math.max(1, (W - 2) * (left / math.max(total, 1))))
 	row.timer:SetVertexColor(r, g, b, left > 0 and 0.45 or 0.12)
+
+	if rawget(row, "winnerView") then
+		row.timerText:Hide()
+		row.line:SetText(PLS:WinnerViewText(rec))
+		return
+	end
 
 	row.timerText:ClearAllPoints()
 	row.timerText:SetPoint("BOTTOMRIGHT", -PAD, 4)
@@ -580,6 +625,36 @@ function UI:Create()
 	self.histBtn = BarButton(64, function()
 		UI:ToggleHistory()
 	end)
+
+	local view = CreateFrame("Button", nil, footer)
+	view:SetSize(18, 18)
+	view.bg = Solid(view, "BACKGROUND")
+	view.bg:SetAllPoints(view)
+	view.bg:SetVertexColor(0.098, 0.106, 0.125, 1)
+	view.mark = Solid(view, "ARTWORK")
+	view.mark:SetPoint("TOPLEFT", 5, -5)
+	view.mark:SetPoint("BOTTOMRIGHT", -5, 5)
+	view.mark:SetVertexColor(PLS.P.gold[1], PLS.P.gold[2], PLS.P.gold[3], 1)
+	local function ViewTipShow(s)
+		GameTooltip:SetOwner(s, "ANCHOR_TOPRIGHT")
+		GameTooltip:SetText(UI:ViewTip())
+		GameTooltip:Show()
+	end
+	view:SetScript("OnEnter", function(s)
+		s.bg:SetVertexColor(0.160, 0.172, 0.200, 1)
+		ViewTipShow(s)
+	end)
+	view:SetScript("OnLeave", function(s)
+		s.bg:SetVertexColor(0.098, 0.106, 0.125, 1)
+		GameTooltip:Hide()
+	end)
+	view:SetScript("OnClick", function(s)
+		PLS:DB().view = (PLS:DB().view == "winner") and "rolls" or "winner"
+		UI:Refresh()
+		ViewTipShow(s)
+	end)
+	view:Hide()
+	self.viewBtn = view
 
 	self.annBtn = BarButton(92, function()
 		if not PLS:CanAnnounce() then return end
@@ -780,6 +855,11 @@ function UI:RefreshMode()
 	self.histBtn:SetPoint("RIGHT", right, 0)
 	self.histBtn:Show()
 	right = right - 68
+	if PLS:DB().view == "winner" then self.viewBtn.mark:Show() else self.viewBtn.mark:Hide() end
+	self.viewBtn:ClearAllPoints()
+	self.viewBtn:SetPoint("RIGHT", right, 0)
+	self.viewBtn:Show()
+	right = right - 22
 	if canAnn then
 		self.annBtn:ClearAllPoints()
 		self.annBtn:SetPoint("RIGHT", right, 0)
@@ -791,6 +871,10 @@ function UI:RefreshMode()
 		right = right - 108
 	end
 	self.note:SetPoint("RIGHT", right - 4, 0)
+end
+
+function UI:ViewTip()
+	return (PLS:DB().view == "winner") and "Show rolls" or "Only show winner"
 end
 
 function UI:LayoutNote()
