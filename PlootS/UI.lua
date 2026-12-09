@@ -15,6 +15,9 @@ local MAXH    = 470
 
 local WHITE = "Interface\\Buttons\\WHITE8X8"
 
+local NEXT_VIEW = { rolls = "winner", winner = "trades", trades = "rolls" }
+local VIEW_TIP  = { rolls = "Show rolls", winner = "Only show winner", trades = "Only show trades" }
+
 local function Solid(parent, layer)
 	local t = parent:CreateTexture(nil, layer or "ARTWORK")
 	t:SetTexture(WHITE)
@@ -218,7 +221,8 @@ end
 
 function UI:UpdateRow(row, rec)
 	local showOnly = (PLS:EffectiveMode() == "show")
-	local winner = (not showOnly) and PLS:DB().view == "winner"
+	local view = PLS:DB().view
+	local winner = (not showOnly) and (view == "winner" or view == "trades")
 	local mine = rec.votes[PLS:PlayerName()]
 	local winButtons = winner and not rec.closed and not mine
 	local vlines = winner and {} or PLS:VoteLines(rec, MAXV)
@@ -635,6 +639,11 @@ function UI:Create()
 	view.mark:SetPoint("TOPLEFT", 5, -5)
 	view.mark:SetPoint("BOTTOMRIGHT", -5, 5)
 	view.mark:SetVertexColor(PLS.P.gold[1], PLS.P.gold[2], PLS.P.gold[3], 1)
+	view.x = view:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+	view.x:SetPoint("CENTER", 0, 0)
+	view.x:SetText("X")
+	view.x:SetTextColor(PLS.P.gold[1], PLS.P.gold[2], PLS.P.gold[3])
+	view.x:Hide()
 	local function ViewTipShow(s)
 		GameTooltip:SetOwner(s, "ANCHOR_TOPRIGHT")
 		GameTooltip:SetText(UI:ViewTip())
@@ -649,8 +658,10 @@ function UI:Create()
 		GameTooltip:Hide()
 	end)
 	view:SetScript("OnClick", function(s)
-		PLS:DB().view = (PLS:DB().view == "winner") and "rolls" or "winner"
+		PLS:DB().view = NEXT_VIEW[PLS:DB().view] or "winner"
+		UI.prevVisible = nil
 		UI:Refresh()
+		UI:RefreshMode()
 		ViewTipShow(s)
 	end)
 	view:Hide()
@@ -728,9 +739,14 @@ end
 function UI:Refresh()
 	if not self.frame then return end
 
+	local trades = PLS:DB().view == "trades" and PLS:EffectiveMode() ~= "show"
+	local function Visible(rec)
+		return rec and (not trades or PLS:MustAct(rec))
+	end
+
 	local idxCount = 0
 	for i = 1, #PLS.order do
-		if PLS.records[PLS.order[i]] then idxCount = idxCount + 1 end
+		if Visible(PLS.records[PLS.order[i]]) then idxCount = idxCount + 1 end
 	end
 	local showInfo = (idxCount == 0) or (self.statusUntil and GetTime() < self.statusUntil)
 	local infoH = 0
@@ -748,7 +764,7 @@ function UI:Refresh()
 	local idx = 0
 	for i = #PLS.order, 1, -1 do
 		local rec = PLS.records[PLS.order[i]]
-		if rec then
+		if Visible(rec) then
 			idx = idx + 1
 			local row = self.pool[idx]
 			if not row then
@@ -769,6 +785,12 @@ function UI:Refresh()
 		self.pool[i]:Hide()
 		self.pool[i].timerRec = nil
 	end
+
+	self.visibleCount = idx
+	if trades and idx == 0 and (self.prevVisible or 0) > 0 and self.frame:IsShown() then
+		self.frame:Hide()
+	end
+	self.prevVisible = idx
 
 	self.content:SetHeight(math.max(y, 1))
 	if self.scroll:GetVerticalScroll() > math.max(0, y - self.scroll:GetHeight()) then
@@ -855,7 +877,9 @@ function UI:RefreshMode()
 	self.histBtn:SetPoint("RIGHT", right, 0)
 	self.histBtn:Show()
 	right = right - 68
-	if PLS:DB().view == "winner" then self.viewBtn.mark:Show() else self.viewBtn.mark:Hide() end
+	local v = PLS:DB().view
+	if v == "winner" then self.viewBtn.mark:Show() else self.viewBtn.mark:Hide() end
+	if v == "trades" then self.viewBtn.x:Show() else self.viewBtn.x:Hide() end
 	self.viewBtn:ClearAllPoints()
 	self.viewBtn:SetPoint("RIGHT", right, 0)
 	self.viewBtn:Show()
@@ -874,14 +898,15 @@ function UI:RefreshMode()
 end
 
 function UI:ViewTip()
-	return (PLS:DB().view == "winner") and "Show rolls" or "Only show winner"
+	local nxt = NEXT_VIEW[PLS:DB().view] or "winner"
+	return VIEW_TIP[nxt] .. " | " .. VIEW_TIP[NEXT_VIEW[nxt]]
 end
 
 function UI:LayoutNote()
 	if not self.frame then return end
 	local hasNote = self.noteUntil and GetTime() < self.noteUntil
 		and self.noteText and self.noteText ~= ""
-	local n = PLS:RecordCount()
+	local n = self.visibleCount or PLS:RecordCount()
 	local items = (n == 0 and "") or (n == 1 and "1 item") or (n .. " items")
 	self.note:SetText(hasNote and self.noteText or items)
 
@@ -919,6 +944,7 @@ end
 
 function UI:Show()
 	self:Create()
+	self.prevVisible = nil
 	self.frame:Show()
 	self:Refresh()
 end
@@ -939,6 +965,7 @@ function UI:Toggle()
 	if self.frame:IsShown() then
 		self.frame:Hide()
 	else
+		self.prevVisible = nil
 		self.frame:Show()
 		self:Refresh()
 	end

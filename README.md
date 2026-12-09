@@ -41,6 +41,8 @@ The small square left of History, for everyone: one line per item instead of all
 
 ![Only show winner](images/only-show-winner.png)
 
+Click once more for the X: only the items you still have to act on, a roll to answer or an item to trade. A finished trade ticks its item off; when nothing is left, the panel closes. Each player picks their own view.
+
 ## Loot history
 
 `/pls log`: each drop with its looter and result, grouped by date and time. "Boss only" switches to all loot, "C" clears the log.

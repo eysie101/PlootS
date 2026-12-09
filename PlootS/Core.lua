@@ -4,7 +4,7 @@ local ADDON = ...
 PlootS = PlootS or {}
 local PLS = PlootS
 
-PLS.VERSION = "1.2.1"
+PLS.VERSION = "1.2.2"
 PLS.PREFIX  = "PLOOTSH"
 PLS.SEP     = "\001"
 PLS.TTL     = 2400
@@ -529,6 +529,104 @@ function PLS:Result(rec)
 	return pairs_
 end
 
+function PLS:MustAct(rec)
+	if not rec then return false end
+	if not rec.closed then return true end
+	local me = self:PlayerName()
+	for _, p in ipairs(self:Result(rec)) do
+		if p.holder ~= p.winner and (p.holder == me or p.winner == me)
+			and not self:PairTraded(rec, p) then return true end
+	end
+	return false
+end
+
+local function TradeItemID(link)
+	return type(link) == "string" and tonumber(link:match("item:(%d+)")) or nil
+end
+
+local function BareName(n)
+	return n and (tostring(n):gsub("%-.*$", "")) or nil
+end
+
+function PLS:PairTraded(rec, p)
+	return (rec.traded and rec.traded[tostring(p.holder) .. ">" .. tostring(p.winner)]) and true or false
+end
+
+function PLS:TradeSnapshot()
+	local t = self.trade
+	if not t then return end
+	local who = UnitName("NPC")
+	if who then t.partner = BareName(who) end
+	local gave, got = {}, {}
+	for i = 1, 6 do
+		local g = TradeItemID(GetTradePlayerItemLink and GetTradePlayerItemLink(i))
+		if g then gave[#gave + 1] = g end
+		local r = TradeItemID(GetTradeTargetItemLink and GetTradeTargetItemLink(i))
+		if r then got[#got + 1] = r end
+	end
+	t.gave, t.got = gave, got
+end
+
+function PLS:TradeDone(partner, gave, got)
+	partner = BareName(partner)
+	if not partner then return 0 end
+	local me = self:PlayerName()
+	local ticked = 0
+	local function Mark(id, holder, winner)
+		for _, k in ipairs(self.order) do
+			local r = self.records[k]
+			if r and r.closed and not r.test and r.itemID == id then
+				for _, p in ipairs(self:Result(r)) do
+					if BareName(p.holder) == holder and BareName(p.winner) == winner and not self:PairTraded(r, p) then
+						r.traded = r.traded or {}
+						r.traded[tostring(p.holder) .. ">" .. tostring(p.winner)] = true
+						ticked = ticked + 1
+						self:Dirty()
+						return
+					end
+				end
+			end
+		end
+	end
+	for _, id in ipairs(gave or {}) do Mark(id, me, partner) end
+	for _, id in ipairs(got or {}) do Mark(id, partner, me) end
+	return ticked
+end
+
+function PLS:EV_TRADE_SHOW()
+	self.trade = {}
+	self:TradeSnapshot()
+end
+function PLS:EV_TRADE_UPDATE() self:TradeSnapshot() end
+function PLS:EV_TRADE_PLAYER_ITEM_CHANGED() self:TradeSnapshot() end
+function PLS:EV_TRADE_TARGET_ITEM_CHANGED() self:TradeSnapshot() end
+function PLS:EV_TRADE_ACCEPT_UPDATE(player, target)
+	self:TradeSnapshot()
+	local t = self.trade
+	if t then t.locked = { partner = t.partner, gave = t.gave, got = t.got } end
+end
+function PLS:EV_TRADE_CLOSED() end
+
+function PLS:EV_UI_INFO_MESSAGE(...)
+	local t = self.trade
+	if not t then return end
+	for i = 1, select("#", ...) do
+		local s = select(i, ...)
+		if s ~= nil and s == ERR_TRADE_COMPLETE then
+			self.trade = nil
+			local w = t.locked or t
+			local ticked = self:TradeDone(w.partner, w.gave, w.got)
+			self.lastTrade = string.format("Last trade: %s, gave %d, got %d, ticked %d",
+				tostring(w.partner), #(w.gave or {}), #(w.got or {}), ticked or 0)
+			return
+		elseif s ~= nil and s == ERR_TRADE_CANCELLED then
+			self.trade = nil
+			return
+		end
+	end
+end
+PLS.EV_UI_ERROR_MESSAGE = PLS.EV_UI_INFO_MESSAGE
+
 function PLS:WinnerViewText(rec)
 	if not rec then return "" end
 	local me = self:PlayerName()
@@ -542,16 +640,19 @@ function PLS:WinnerViewText(rec)
 	end
 	local res = self:Result(rec)
 	if #res == 0 then return "nobody needs it" end
-	local names, trade = {}, nil
+	local names, trade, traded = {}, nil, false
 	for _, p in ipairs(res) do
 		names[#names + 1] = p.winner
-		if p.holder ~= p.winner then
-			if p.holder == me then trade = p.winner
-			elseif p.winner == me then trade = tostring(p.holder) end
+		if p.holder ~= p.winner and (p.holder == me or p.winner == me) then
+			if self:PairTraded(rec, p) then
+				traded = true
+			elseif p.holder == me then trade = p.winner
+			else trade = tostring(p.holder) end
 		end
 	end
 	local s = table.concat(names, ", ") .. " won"
-	if trade then s = s .. ", trade " .. trade end
+	if trade then s = s .. ", trade " .. trade
+	elseif traded then s = s .. ", traded" end
 	return s
 end
 
@@ -563,8 +664,9 @@ function PLS:ResultText(rec)
 	local names = {}
 	for _, p in ipairs(res) do
 		if p.holder == me and p.winner == me then return "you won - keep it" end
-		if p.holder == me then return "trade " .. p.winner end
-		if p.winner == me then return "trade " .. tostring(p.holder) end
+		local verb = self:PairTraded(rec, p) and "traded " or "trade "
+		if p.holder == me then return verb .. p.winner end
+		if p.winner == me then return verb .. tostring(p.holder) end
 		names[#names + 1] = p.winner
 	end
 	return table.concat(names, ", ") .. " won"
@@ -796,6 +898,9 @@ function PLS:OnAddonMessage(prefix, msg, channel, sender)
 				and (not hint.used or (GetTime() - hint.used) <= 0.5)
 			if isRepeat then hint.used = hint.used or GetTime() end
 			local born = isRepeat and hint.born or nil
+			local fresh = self.freshShares and self.freshShares[sender .. self.SEP .. key]
+			local live = (flag == "s") and not isTest and not isRepeat
+				and fresh ~= nil and (GetTime() - fresh) <= (self.REPEAT_HINT or 3)
 			if not isTest and not shared then
 				local _, _, q = GetItemInfo(id)
 				if q and q < self:MinQuality() then return end
@@ -809,6 +914,9 @@ function PLS:OnAddonMessage(prefix, msg, channel, sender)
 			local unknown = (#valid == 0)
 			if unknown then valid[1] = sender end
 			if isTest and not self:TestAllowedFrom(valid[1]) then return end
+			local asked = (self.lastQ and (GetTime() - self.lastQ) < 20)
+				or (self.syncingUntil and GetTime() < self.syncingUntil)
+			if shared and not isRepeat and (live or not asked) then self:DropFinished(id) end
 			local had = self:FindRecord(id, isTest)
 			local news = not had
 			for _, n in ipairs(valid) do
@@ -841,7 +949,7 @@ function PLS:OnAddonMessage(prefix, msg, channel, sender)
 				end
 			end
 			if news then
-				local old = isRepeat or (not had and self.syncingUntil and GetTime() < self.syncingUntil)
+				local old = not live and (isRepeat or (not had and self.syncingUntil and GetTime() < self.syncingUntil))
 				if flag == "k" and not old and not isTest and not shared and not joining then
 					self:PeerKill(boss)
 				end
@@ -869,7 +977,7 @@ function PLS:OnAddonMessage(prefix, msg, channel, sender)
 				end
 			end
 			local quiet = self.quietUntil and GetTime() < self.quietUntil
-			if self.UI and news and not quiet then self.UI:Show() end
+			if self.UI and news and (live or not quiet) then self.UI:Show() end
 		end
 	elseif cmd == "R" then
 		local key, age = strsplit(self.SEP, rest or "", 2)
@@ -881,6 +989,16 @@ function PLS:OnAddonMessage(prefix, msg, channel, sender)
 				if t - h.at > 60 then self.repeats[k] = nil end
 			end
 			self.repeats[sender .. self.SEP .. key] = { born = self:Now() - age, at = t }
+		end
+	elseif cmd == "F" then
+		local key = strsplit(self.SEP, rest or "", 1)
+		if key and key ~= "" then
+			self.freshShares = self.freshShares or {}
+			local t = GetTime()
+			for k, at in pairs(self.freshShares) do
+				if t - at > 60 then self.freshShares[k] = nil end
+			end
+			self.freshShares[sender .. self.SEP .. key] = t
 		end
 	elseif cmd == "A" then
 		local key, list = strsplit(self.SEP, rest or "", 2)
@@ -1080,6 +1198,16 @@ function PLS:Vote(rec, choiceKey)
 	self:Dirty()
 end
 
+function PLS:DropFinished(itemID)
+	local r = itemID and self:FindRecord(itemID, false)
+	if r and (r.closed or self:Now() >= (r.expires or 0)) then
+		self:DropCards(function(x) return x == r end)
+		self:Dirty()
+		return true
+	end
+	return false
+end
+
 function PLS:Share(itemID, boss, isTest)
 	if isTest and not self:TestAllowedFrom(nil) then
 		self:Say("The raid leader " .. tostring(self:LeaderName()) .. " runs PlootS - only the leader can test")
@@ -1088,11 +1216,13 @@ function PLS:Share(itemID, boss, isTest)
 	if not self:InGroup() then
 		self:Say("Not in a group - showing locally.")
 	end
+	if not isTest then self:DropFinished(tonumber(itemID)) end
 	self.sharing = (not isTest) or nil
 	local rec = self:CreateRecord(itemID, self:PlayerName(), boss or "", nil, isTest)
 	self.sharing = nil
 	if rec and not isTest then rec.shared = true end
 	if rec then
+		if not isTest and self:InGroup() then self:Enqueue("F" .. self.SEP .. rec.key) end
 		self:BroadcastRecord(rec)
 		if self.UI then self.UI:Show() end
 		self:Say("Shared " .. ShortName(rec.name, 26))
@@ -1559,6 +1689,10 @@ ev:RegisterEvent("PARTY_MEMBERS_CHANGED")
 ev:RegisterEvent("RAID_ROSTER_UPDATE")
 ev:RegisterEvent("GROUP_ROSTER_UPDATE")
 ev:RegisterEvent("GET_ITEM_INFO_RECEIVED")
+for _, e in ipairs({ "TRADE_SHOW", "TRADE_UPDATE", "TRADE_PLAYER_ITEM_CHANGED", "TRADE_TARGET_ITEM_CHANGED",
+	"TRADE_ACCEPT_UPDATE", "TRADE_CLOSED", "UI_INFO_MESSAGE", "UI_ERROR_MESSAGE" }) do
+	ev:RegisterEvent(e)
+end
 
 local function InInstance()
 	if not IsInInstance then return false end
