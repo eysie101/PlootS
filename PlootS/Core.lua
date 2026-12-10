@@ -4,7 +4,7 @@ local ADDON = ...
 PlootS = PlootS or {}
 local PLS = PlootS
 
-PLS.VERSION = "1.2.3"
+PLS.VERSION = "1.2.4"
 PLS.PREFIX  = "PLOOTSH"
 PLS.SEP     = "\001"
 PLS.TTL     = 2400
@@ -350,9 +350,11 @@ function PLS:HasRecent(itemID, owner, seconds)
 	return false
 end
 
+PLS.NEVER_SHOWN = { [34057] = true }
+
 function PLS:CreateRecord(itemID, owner, boss, key, isTest)
 	itemID = tonumber(itemID)
-	if not itemID then return nil end
+	if not itemID or self.NEVER_SHOWN[itemID] then return nil end
 
 	isTest = isTest and true or false
 	key = key or (isTest and ("t" .. itemID)) or self:NewKey(itemID)
@@ -2601,7 +2603,7 @@ end
 
 function PLS:HistoryTrash(itemID, winner, link)
 	itemID = tonumber(itemID)
-	if not itemID then return end
+	if not itemID or self.NEVER_SHOWN[itemID] then return end
 	local name, _, quality, icon = self:ItemInfo(itemID)
 	if not GetItemInfo(itemID) then
 		quality = nil
