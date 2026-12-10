@@ -4,7 +4,7 @@ local ADDON = ...
 PlootS = PlootS or {}
 local PLS = PlootS
 
-PLS.VERSION = "1.2.2"
+PLS.VERSION = "1.2.3"
 PLS.PREFIX  = "PLOOTSH"
 PLS.SEP     = "\001"
 PLS.TTL     = 2400
@@ -119,6 +119,7 @@ function PLS:StatusLines()
 	else
 		out[#out + 1] = "Announce: " .. tostring(self:CurrentAnnouncer() or "off")
 	end
+	out[#out + 1] = "Rolls: " .. tostring(self:Roller() or "each player")
 	out[#out + 1] = "Minimum quality: " .. (self.QUALITY_NAMES[self:MinQuality() + 1] or "?")
 		.. ((self:LeaderDecides() and self.leaderQuality) and " (set by the raid leader)" or "")
 	local peers = self:PeerCount()
@@ -225,6 +226,91 @@ function PLS:QueryItem(id)
 	tip:Hide()
 end
 
+local WEARS = {
+	WARRIOR     = { cloth = true, leather = true, mail = true, plate = true },
+	PALADIN     = { cloth = true, leather = true, mail = true, plate = true },
+	DEATHKNIGHT = { cloth = true, leather = true, mail = true, plate = true },
+	HUNTER      = { cloth = true, leather = true, mail = true },
+	SHAMAN      = { cloth = true, leather = true, mail = true },
+	ROGUE       = { cloth = true, leather = true },
+	DRUID       = { cloth = true, leather = true },
+	PRIEST      = { cloth = true },
+	MAGE        = { cloth = true },
+	WARLOCK     = { cloth = true },
+}
+local NO_CASTER = { WARRIOR = true, DEATHKNIGHT = true, HUNTER = true, ROGUE = true }
+local JEWEL_SLOT = { INVTYPE_FINGER = true, INVTYPE_NECK = true, INVTYPE_CLOAK = true }
+local JEWEL_STR_OK = { WARRIOR = true, DEATHKNIGHT = true }
+local CLOTH_ONLY = { PRIEST = true, MAGE = true, WARLOCK = true }
+local CASTER_KEYS = { "ITEM_MOD_INTELLECT_SHORT", "ITEM_MOD_SPELL_POWER_SHORT",
+	"ITEM_MOD_SPELL_DAMAGE_DONE_SHORT", "ITEM_MOD_SPELL_HEALING_DONE_SHORT" }
+local PHYSICAL_KEYS = { "ITEM_MOD_ATTACK_POWER_SHORT", "ITEM_MOD_MELEE_ATTACK_POWER_SHORT",
+	"ITEM_MOD_RANGED_ATTACK_POWER_SHORT", "ITEM_MOD_HIT_RATING_SHORT", "ITEM_MOD_HIT_MELEE_RATING_SHORT",
+	"ITEM_MOD_HIT_RANGED_RATING_SHORT", "ITEM_MOD_CRIT_RATING_SHORT", "ITEM_MOD_CRIT_MELEE_RATING_SHORT",
+	"ITEM_MOD_CRIT_RANGED_RATING_SHORT", "ITEM_MOD_ARMOR_PENETRATION_RATING_SHORT",
+	"ITEM_MOD_EXPERTISE_RATING_SHORT" }
+
+local function Any(stats, keys)
+	for _, k in ipairs(keys) do
+		if (stats[k] or 0) > 0 then return true end
+	end
+	return false
+end
+
+function PLS.ClassFilterHides(class, kind, slot, stats)
+	if not WEARS[class] then return false end
+	stats = stats or {}
+	local str = stats.ITEM_MOD_STRENGTH_SHORT or 0
+	local agi = stats.ITEM_MOD_AGILITY_SHORT or 0
+	local int = stats.ITEM_MOD_INTELLECT_SHORT or 0
+	if JEWEL_SLOT[slot] then
+		if str == 0 and agi == 0 and not Any(stats, CASTER_KEYS) and Any(stats, PHYSICAL_KEYS) then
+			if CLOTH_ONLY[class] then return true end
+			return class == "HUNTER" and (stats.ITEM_MOD_EXPERTISE_RATING_SHORT or 0) > 0
+		end
+		if CLOTH_ONLY[class] then return str > 0 or agi > 0 end
+		if not NO_CASTER[class] then return false end
+		return not (agi > 0 or (JEWEL_STR_OK[class] and str > 0))
+	end
+	if not kind then return false end
+	if not WEARS[class][kind] then return true end
+	if NO_CASTER[class] and (kind == "cloth" or (int > 0 and agi == 0)) then return true end
+	return false
+end
+
+local ARMOR_KINDS = { [2] = "cloth", [3] = "leather", [4] = "mail", [5] = "plate" }
+local armorName, kindByName
+local function ArmorNames()
+	if kindByName then return armorName, kindByName end
+	if not (GetAuctionItemClasses and GetAuctionItemSubClasses) then return nil end
+	local armor = select(2, GetAuctionItemClasses())
+	local subs = { GetAuctionItemSubClasses(2) }
+	if not armor or not subs[5] then return nil end
+	armorName, kindByName = armor, {}
+	for i, k in pairs(ARMOR_KINDS) do kindByName[subs[i]] = k end
+	return armorName, kindByName
+end
+
+function PLS:ClassHides(rec)
+	if not (rec and self:DB().classOnly) then return false end
+	if rec.owners and rec.owners[self:PlayerName()] then return false end
+	if rec.closed and self:MustAct(rec) then return false end
+	local _, link, _, _, _, class, subclass, _, slot = GetItemInfo(rec.link or rec.itemID)
+	if not link then return false end
+	local me = self:PlayerClass()
+	local c = rec.hideCache
+	if c and c.cls == me and c.link == link then return c.v end
+	local armor, kinds = ArmorNames()
+	local kind = armor and class == armor and kinds[subclass] or nil
+	local v = false
+	if kind or JEWEL_SLOT[slot] then
+		local stats = GetItemStats and GetItemStats(link) or {}
+		v = PLS.ClassFilterHides(me, kind, slot, stats) and true or false
+	end
+	rec.hideCache = { cls = me, link = link, v = v }
+	return v
+end
+
 local function ShortName(name, max)
 	if not name then return "" end
 	if #name <= max then return name end
@@ -295,6 +381,10 @@ function PLS:CreateRecord(itemID, owner, boss, key, isTest)
 	if rec then
 		if self:AddOwner(rec, owner or self:PlayerName()) then self:Dirty() end
 		return rec
+	end
+
+	if not self.rebuilding and not self.joining and self:DB().draws then
+		self:DB().draws[key] = nil
 	end
 
 	local name, link, quality, icon = self:ItemInfo(itemID)
@@ -411,6 +501,7 @@ function PLS:RecordCount()
 end
 
 local function VoteRoll(v, k)
+	if v.seed == nil then return 0 end
 	if k <= 1 then return v.roll or 0 end
 	return PLS.TieRoll(v.seed, k)
 end
@@ -437,10 +528,10 @@ end
 
 function PLS:RollDepth(rec, name)
 	local v = rec.votes[name]
-	if not v or v.choice == "P" then return 1 end
+	if not v or v.choice == "P" or v.seed == nil then return 1 end
 	local depth = 1
 	for other, w in pairs(rec.votes) do
-		if other ~= name and w.choice == v.choice then
+		if other ~= name and w.choice == v.choice and w.seed ~= nil then
 			local k = 1
 			while k < self.TIE_ROUNDS and VoteRoll(v, k) == VoteRoll(w, k) do k = k + 1 end
 			if k > depth then depth = k end
@@ -452,6 +543,7 @@ end
 function PLS:RollText(rec, name)
 	local v = rec and rec.votes[name]
 	if not v or v.choice == "P" then return "" end
+	if v.seed == nil then return ".." end
 	local parts = {}
 	for k = 1, self:RollDepth(rec, name) do parts[k] = tostring(VoteRoll(v, k)) end
 	return table.concat(parts, " | ")
@@ -683,19 +775,30 @@ function PLS:AddVote(key, name, choiceID, roll, seed, how)
 		return false
 	end
 
-	seed = tonumber(seed) or 0
-	roll = tonumber(roll) or 0
-	local expect = self.RollFromSeed(seed)
-	if roll ~= expect then roll = expect end
+	seed = tonumber(seed)
+	if seed == 0 then seed = nil end
+	roll = seed and self.RollFromSeed(seed) or nil
 
 	local old = rec.votes[name]
+	local roller = self:Roller()
+	local drawn, lead = old and old.drawn or nil, old and old.lead or nil
+	local pre = rec.draws and rec.draws[name]
 	if old then
-		if how == "mine" then choiceID = old.choice
-		else roll, seed = old.roll, old.seed end
+		if how == "mine" then choiceID = old.choice end
+		if old.seed ~= nil and (how ~= "mine" or roller or old.drawn) then
+			roll, seed = old.roll, old.seed
+		elseif roller then
+			roll, seed = old.roll, old.seed
+		end
+	elseif pre then
+		seed, roll, drawn, lead = pre.seed, self.RollFromSeed(pre.seed), true, pre.lead
+	elseif roller then
+		seed, roll = nil, nil
 	end
 
 	local _, class = UnitClass(name or "")
-	rec.votes[name] = { choice = choiceID, roll = roll, seed = seed, class = class, heard = GetTime() }
+	rec.votes[name] = { choice = choiceID, roll = roll, seed = seed, class = class, heard = GetTime(),
+		drawn = drawn, lead = lead }
 
 	local n = 0
 	for _ in pairs(rec.votes) do n = n + 1 end
@@ -703,14 +806,110 @@ function PLS:AddVote(key, name, choiceID, roll, seed, how)
 
 	if rec.vcount >= self:GroupSize() then rec.closed = true end
 
+	self:VotesChanged(rec)
+	if roller == self:PlayerName() and not drawn then self:Draw(rec, name) end
+	return true
+end
+
+function PLS:VotesChanged(rec)
 	if rec.hist then
 		local top = self:TopVote(rec)
 		rec.hist.w = top and top.name or ""
 		rec.hist.c = top and top.choice or nil
 	end
-
 	self:Dirty()
+end
+
+PLS.drawPeers = {}
+
+function PLS:BroadcastDrawSupport()
+	self:Enqueue("K")
+end
+
+function PLS:AllPeersDraw()
+	for name in pairs(self.peers or {}) do
+		if not self.drawPeers[name] and self:IsLivePeer(name) then return false end
+	end
 	return true
+end
+
+function PLS:Roller()
+	if not self:InGroup() then return self:PlayerName() end
+	if not self:AllPeersDraw() then return nil end
+	if self:LeaderHasAddon() then return self:LeaderName() end
+	local me, best = self:PlayerName(), nil
+	if self:RaidRank(me) == 1 then best = me end
+	for name in pairs(self.peers or {}) do
+		if name ~= me and self:RaidRank(name) == 1 and self:IsLivePeer(name)
+			and (not best or name < best) then
+			best = name
+		end
+	end
+	return best
+end
+
+function PLS:SenderMayDraw(sender)
+	if not sender then return false end
+	return sender == self:Roller() or self:SenderIsLeader(sender)
+end
+
+function PLS:DrawStore(key)
+	local db = self:DB()
+	db.draws = db.draws or {}
+	local now = self:Now()
+	for k, d in pairs(db.draws) do
+		if type(d) ~= "table" or (now - (tonumber(d.at) or 0)) > (self.TTL or 2400) then db.draws[k] = nil end
+	end
+	local d = db.draws[key]
+	if not d then
+		d = { at = now, seeds = {} }
+		db.draws[key] = d
+	end
+	d.seeds = d.seeds or {}
+	return d
+end
+
+local drawCount = 0
+local function NewDrawSeed(key, name)
+	drawCount = drawCount + 1
+	return MixString(tostring(math.random(1, PM_M - 1)) .. "\001" .. tostring(math.random(1, PM_M - 1))
+		.. "\001" .. tostring(key) .. "\001" .. tostring(name) .. "\001" .. tostring(GetTime())
+		.. "\001" .. drawCount)
+end
+
+function PLS:Draw(rec, name)
+	local d = self:DrawStore(rec.key)
+	local seed = tonumber(d.seeds[name])
+	if not seed then
+		seed = NewDrawSeed(rec.key, name)
+		d.seeds[name] = seed
+	end
+	self:ApplyDraw(rec, name, seed, self:IsLeader())
+	if not self:InGroup() then return end
+	local msg = "D" .. self.SEP .. rec.key .. self.SEP .. name .. self.SEP .. seed
+	self:Enqueue(msg)
+	local key = rec.key
+	self:After(1.5, function()
+		local r = PLS.records[key]
+		local v = r and r.votes[name]
+		if v and v.seed == seed and PLS:Roller() == PLS:PlayerName() then PLS:Enqueue(msg) end
+	end)
+end
+
+function PLS:ApplyDraw(rec, name, seed, lead)
+	seed = tonumber(seed)
+	if not (rec and name and seed) then return end
+	lead = lead and true or nil
+	local v = rec.votes[name]
+	if not v then
+		rec.draws = rec.draws or {}
+		local p = rec.draws[name]
+		if not p or (lead and not p.lead) then rec.draws[name] = { seed = seed, lead = lead } end
+		return
+	end
+	if v.drawn and (v.lead or not lead) then return end
+	v.seed, v.roll, v.drawn, v.lead = seed, self.RollFromSeed(seed), true, lead
+	self:VotesChanged(rec)
 end
 
 local queue = {}
@@ -790,7 +989,7 @@ function PLS:BroadcastVote(rec, name)
 	local v = rec.votes[name]
 	if not v then return end
 	self:Enqueue("V" .. self.SEP .. rec.key .. self.SEP .. v.choice .. self.SEP
-		.. tostring(v.roll) .. self.SEP .. tostring(v.seed))
+		.. tostring(v.roll or 0) .. self.SEP .. tostring(v.seed or 0))
 end
 
 function PLS:RequestSync()
@@ -799,7 +998,7 @@ function PLS:RequestSync()
 	if self.lastSyncAt and (t - self.lastSyncAt) < 5 then return end
 	self.lastSyncAt = t
 	self.syncingUntil = t + 20
-	self:Enqueue("Q")
+	self:Enqueue("Q" .. self.SEP .. "k")
 	self:BroadcastAnnounceState()
 end
 
@@ -813,7 +1012,7 @@ end
 function PLS:SendSyncReply()
 	local since = self.replyAt or 0
 	self.replyDue, self.replyAt = nil, nil
-	self:Enqueue("P")
+	self:Enqueue("P" .. self.SEP .. "k")
 	self:BroadcastAnnounceState()
 	if self:IsLeader() then
 		self:BroadcastMode(self:Mode())
@@ -821,6 +1020,7 @@ function PLS:SendSyncReply()
 	elseif self:ModeSetter() == "assist" then
 		self:BroadcastAssistMode()
 	end
+	local iRoll = self:Roller() == self:PlayerName()
 	for _, k in ipairs(self.order) do
 		local rec = self.records[k]
 		if rec then
@@ -865,11 +1065,26 @@ function PLS:SendSyncReply()
 					local vv = r and r.votes[who]
 					return not vv or (vv.heard and vv.heard > since)
 				end
-				local tail = v.choice .. self.SEP .. tostring(v.roll) .. self.SEP .. tostring(v.seed)
+				local tail = v.choice .. self.SEP .. tostring(v.roll or 0) .. self.SEP .. tostring(v.seed or 0)
 				if who == me then
 					self:Enqueue("V" .. self.SEP .. rec.key .. self.SEP .. tail, nil, nil, skip)
 				end
 				self:Enqueue("W" .. self.SEP .. rec.key .. self.SEP .. who .. self.SEP .. tail, nil, nil, skip)
+			end
+			if iRoll then
+				local head = "D" .. self.SEP .. rec.key
+				local cur = head
+				for name, v in pairs(rec.votes) do
+					if v.drawn and v.seed then
+						local part = self.SEP .. name .. self.SEP .. v.seed
+						if #cur + #part > (self.MSG_MAX or 240) and cur ~= head then
+							self:Enqueue(cur)
+							cur = head
+						end
+						cur = cur .. part
+					end
+				end
+				if cur ~= head then self:Enqueue(cur) end
 			end
 		end
 	end
@@ -884,6 +1099,7 @@ function PLS:OnAddonMessage(prefix, msg, channel, sender)
 	self:MarkPeer(sender)
 
 	local cmd, rest = strsplit(self.SEP, msg, 2)
+	if rest == "k" and (cmd == "Q" or cmd == "P") then self.drawPeers[sender] = true end
 	if cmd == "S" then
 		self.peerAnn[sender] = (rest == "1")
 		self:Dirty()
@@ -977,7 +1193,7 @@ function PLS:OnAddonMessage(prefix, msg, channel, sender)
 				end
 			end
 			local quiet = self.quietUntil and GetTime() < self.quietUntil
-			if self.UI and news and (live or not quiet) then self.UI:Show() end
+			if self.UI and news and (live or not quiet) and not self:ClassHides(rec) then self.UI:Show() end
 		end
 	elseif cmd == "R" then
 		local key, age = strsplit(self.SEP, rest or "", 2)
@@ -1014,6 +1230,18 @@ function PLS:OnAddonMessage(prefix, msg, channel, sender)
 		if key and choice then
 			self:AddVote(key, sender, choice, roll, seed)
 		end
+	elseif cmd == "D" then
+		local parts = { strsplit(self.SEP, rest or "") }
+		local rec = parts[1] and self.records[parts[1]]
+		if rec and self:SenderMayDraw(sender) then
+			local lead = self:SenderIsLeader(sender)
+			for i = 2, #parts - 1, 2 do
+				local rn = self:RosterName(parts[i])
+				if rn then self:ApplyDraw(rec, rn, parts[i + 1], lead) end
+			end
+		end
+	elseif cmd == "K" then
+		self.drawPeers[sender] = true
 	elseif cmd == "W" then
 		local key, name, choice, roll, seed = strsplit(self.SEP, rest or "", 5)
 		local rn = name and self:RosterName(name)
@@ -1171,22 +1399,30 @@ function PLS:Vote(rec, choiceKey)
 	local choice = self.BY_KEY[choiceKey]
 	if not choice then return end
 
-	local old = rec.votes[self:PlayerName()]
-	local seed = old and old.seed or self:SeedFor(self:PlayerName(), rec.key)
-	local roll = old and old.roll or self.RollFromSeed(seed)
+	local me = self:PlayerName()
+	local old = rec.votes[me]
+	local roller = self:Roller()
+	local seed, roll, drawn, lead
+	local pre = rec.draws and rec.draws[me]
+	if old and (old.seed ~= nil or roller) then
+		seed, roll, drawn, lead = old.seed, old.roll, old.drawn, old.lead
+	elseif pre then
+		seed, drawn, lead = pre.seed, true, pre.lead
+		roll = self.RollFromSeed(seed)
+	elseif not roller then
+		seed = self:SeedFor(me, rec.key)
+		roll = self.RollFromSeed(seed)
+	end
 	local _, class = UnitClass("player")
-	rec.votes[self:PlayerName()] = { choice = choice.id, roll = roll, seed = seed, class = class }
+	rec.votes[me] = { choice = choice.id, roll = roll, seed = seed, class = class, drawn = drawn, lead = lead }
 
 	local n = 0
 	for _ in pairs(rec.votes) do n = n + 1 end
 	rec.vcount = n
 	if rec.vcount >= self:GroupSize() then rec.closed = true end
 
-	if rec.hist then
-		local top = self:TopVote(rec)
-		rec.hist.w = top and top.name or ""
-		rec.hist.c = top and top.choice or nil
-	end
+	self:VotesChanged(rec)
+	if roller == me and not drawn then self:Draw(rec, me) end
 
 	self:BroadcastVote(rec, self:PlayerName())
 	local key = rec.key
@@ -1247,6 +1483,7 @@ local DEFAULTS = {
 	logShares  = false,
 	logAccount = false,
 	view       = "rolls",
+	classOnly  = false,
 	cfgVersion = 5,
 }
 
@@ -1949,8 +2186,8 @@ end
 
 function PLS:UpdateItemInfo(onlyID)
 	local changed = false
-	local keep = {}
-	for _, k in ipairs(self.order) do
+	local keep
+	for idx, k in ipairs(self.order) do
 		local rec = self.records[k]
 		local drop = false
 		if rec and rec.infoPending and (not onlyID or rec.itemID == onlyID) then
@@ -1967,14 +2204,18 @@ function PLS:UpdateItemInfo(onlyID)
 				self:QueryItem(rec.itemID)
 			end
 		end
+		if (drop or not rec) and not keep then
+			keep = {}
+			for j = 1, idx - 1 do keep[j] = self.order[j] end
+		end
 		if drop then
 			if self.HistoryForget then self:HistoryForget(rec) end
 			self.records[k] = nil
-		elseif rec then
+		elseif rec and keep then
 			keep[#keep + 1] = k
 		end
 	end
-	self.order = keep
+	if keep then self.order = keep end
 	if changed then self:Dirty() end
 end
 
@@ -2038,6 +2279,7 @@ driver:SetScript("OnUpdate", function()
 	if PLS.HEARTBEAT and PLS:InGroup() and tick >= (PLS.nextBeat or 0) then
 		PLS.nextBeat = tick + PLS.HEARTBEAT
 		PLS:BroadcastAnnounceState()
+		PLS:BroadcastDrawSupport()
 	end
 
 	if tick >= nextInfo then
@@ -2231,6 +2473,7 @@ function PLS:Help()
 end
 
 PLS.HISTORY_MAX = 400
+PLS.HISTORY_ACCOUNT_MAX = 1600
 
 local WHITE = "Interface\\Buttons\\WHITE8X8"
 
@@ -2330,6 +2573,12 @@ function PLS:HistoryTrim()
 		else
 			i = i + 1
 		end
+	end
+	local total = #h
+	local over = total - (PLS.HISTORY_ACCOUNT_MAX or 1600)
+	if over > 0 then
+		for j = 1, total - over do h[j] = h[j + over] end
+		for j = total - over + 1, total do h[j] = nil end
 	end
 end
 
@@ -2524,24 +2773,23 @@ function PLS:TrackBossGuess()
 	end
 end
 
+local partyTargets = { "target", "focus", "party1target", "party2target", "party3target", "party4target" }
+local raidTargets = { "target", "focus" }
+for i = 1, 40 do raidTargets[#raidTargets + 1] = "raid" .. i .. "target" end
+
 function PLS:OnUnitDied(guid, name)
-	if not guid or not UnitGUID then return end
-	if not IsInInstance or not (function()
-		local ok, inside = pcall(IsInInstance)
-		return ok and inside
-	end)() then return end
+	if not guid or not UnitGUID or not IsInInstance then return end
+	local ok, inside = pcall(IsInInstance)
+	if not (ok and inside) then return end
 	if self.ENCOUNTERS and self.ENCOUNTERS[NpcID(guid) or 0] then
 		self:MarkKill(name, guid)
 		return
 	end
-	local units = { "target", "focus" }
 	local raid = GetNumRaidMembers() or 0
-	if raid > 0 then
-		for i = 1, raid do units[#units + 1] = "raid" .. i .. "target" end
-	else
-		for i = 1, (GetNumPartyMembers() or 0) do units[#units + 1] = "party" .. i .. "target" end
-	end
-	for _, u in ipairs(units) do
+	local units = (raid > 0) and raidTargets or partyTargets
+	local n = 2 + ((raid > 0) and raid or (GetNumPartyMembers() or 0))
+	for i = 1, math.min(n, #units) do
+		local u = units[i]
 		if UnitGUID(u) == guid then
 			if BossGrade(u) then self:MarkKill(name, guid) end
 			return
@@ -2549,14 +2797,15 @@ function PLS:OnUnitDied(guid, name)
 	end
 end
 
+local function ListedBoss(list, g)
+	if type(g) ~= "string" or g:sub(3, 4) ~= "F1" then return nil end
+	return list[NpcID(g) or 0]
+end
+
 function PLS:OnCombatLog(_, event, srcGUID, _, _, destGUID, destName)
 	if self.inFight and self.ENCOUNTERS then
-		for _, g in ipairs({ srcGUID, destGUID }) do
-			if type(g) == "string" and g:sub(3, 4) == "F1" then
-				local enc = self.ENCOUNTERS[NpcID(g) or 0]
-				if enc then self.fightSeen = enc end
-			end
-		end
+		local enc = ListedBoss(self.ENCOUNTERS, destGUID) or ListedBoss(self.ENCOUNTERS, srcGUID)
+		if enc then self.fightSeen = enc end
 	end
 	if event ~= "UNIT_DIED" and event ~= "UNIT_DESTROYED" then return end
 	if destName and destName ~= "" then self.lastDead = destName end

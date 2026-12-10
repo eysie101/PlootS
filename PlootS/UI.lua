@@ -667,6 +667,37 @@ function UI:Create()
 	view:Hide()
 	self.viewBtn = view
 
+	local cls = CreateFrame("Button", nil, footer)
+	cls:SetSize(18, 18)
+	cls.bg = Solid(cls, "BACKGROUND")
+	cls.bg:SetAllPoints(cls)
+	cls.bg:SetVertexColor(0.098, 0.106, 0.125, 1)
+	cls.label = cls:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+	cls.label:SetPoint("CENTER", 0, 0)
+	cls.label:SetTextColor(PLS.P.gold[1], PLS.P.gold[2], PLS.P.gold[3])
+	local function ClassTipShow(s)
+		GameTooltip:SetOwner(s, "ANCHOR_TOPRIGHT")
+		GameTooltip:SetText(UI:ClassTip())
+		GameTooltip:Show()
+	end
+	cls:SetScript("OnEnter", function(s)
+		s.bg:SetVertexColor(0.160, 0.172, 0.200, 1)
+		ClassTipShow(s)
+	end)
+	cls:SetScript("OnLeave", function(s)
+		s.bg:SetVertexColor(0.098, 0.106, 0.125, 1)
+		GameTooltip:Hide()
+	end)
+	cls:SetScript("OnClick", function(s)
+		PLS:DB().classOnly = not PLS:DB().classOnly
+		UI.prevVisible = nil
+		UI:Refresh()
+		UI:RefreshMode()
+		ClassTipShow(s)
+	end)
+	cls:Hide()
+	self.classBtn = cls
+
 	self.annBtn = BarButton(92, function()
 		if not PLS:CanAnnounce() then return end
 		PLS:SetAnnounce(not PLS:DB().announce)
@@ -741,7 +772,7 @@ function UI:Refresh()
 
 	local trades = PLS:DB().view == "trades" and PLS:EffectiveMode() ~= "show"
 	local function Visible(rec)
-		return rec and (not trades or PLS:MustAct(rec))
+		return rec and (not trades or PLS:MustAct(rec)) and not PLS:ClassHides(rec)
 	end
 
 	local idxCount = 0
@@ -884,6 +915,11 @@ function UI:RefreshMode()
 	self.viewBtn:SetPoint("RIGHT", right, 0)
 	self.viewBtn:Show()
 	right = right - 22
+	self.classBtn.label:SetText(PLS:DB().classOnly and "C" or "A")
+	self.classBtn:ClearAllPoints()
+	self.classBtn:SetPoint("RIGHT", right, 0)
+	self.classBtn:Show()
+	right = right - 22
 	if canAnn then
 		self.annBtn:ClearAllPoints()
 		self.annBtn:SetPoint("RIGHT", right, 0)
@@ -900,6 +936,10 @@ end
 function UI:ViewTip()
 	local nxt = NEXT_VIEW[PLS:DB().view] or "winner"
 	return VIEW_TIP[nxt] .. " | " .. VIEW_TIP[NEXT_VIEW[nxt]]
+end
+
+function UI:ClassTip()
+	return PLS:DB().classOnly and "Show all" or "Only show my class"
 end
 
 function UI:LayoutNote()
@@ -933,13 +973,15 @@ function UI:Note(text)
 
 	if not self.ticker then
 		self.ticker = CreateFrame("Frame")
-		self.ticker:SetScript("OnUpdate", function()
-			if self.noteUntil and GetTime() > self.noteUntil then
+		self.ticker:SetScript("OnUpdate", function(s)
+			if not self.noteUntil or GetTime() > self.noteUntil then
 				self.noteUntil = nil
 				UI:LayoutNote()
+				s:Hide()
 			end
 		end)
 	end
+	self.ticker:Show()
 end
 
 function UI:Show()
@@ -1112,7 +1154,10 @@ function PLS.UI:CreateHistory()
 	slider:SetMinMaxValues(0, 0)
 	slider:SetValueStep(1)
 	slider:SetValue(0)
-	slider:SetScript("OnValueChanged", function(_, v) scroll:SetVerticalScroll(v or 0) end)
+	slider:SetScript("OnValueChanged", function(_, v)
+		scroll:SetVerticalScroll(v or 0)
+		PLS.UI:RefreshHistory(true)
+	end)
 	slider:Hide()
 
 	scroll:SetScript("OnMouseWheel", function(s, delta)
@@ -1124,6 +1169,7 @@ function PLS.UI:CreateHistory()
 		if v > max then v = max end
 		s:SetVerticalScroll(v)
 		slider:SetValue(v)
+		PLS.UI:RefreshHistory(true)
 	end)
 	self.hslider = slider
 
@@ -1423,31 +1469,43 @@ function PLS.UI:HistoryDay(i)
 	return d
 end
 
-function PLS.UI:RefreshHistory()
-	if not self.hframe then return end
-	local groups = PLS:HistoryGroups()
-	local y, n, heads, days = 0, 0, 0, 0
+function PLS.UI:RefreshHistory(scrollOnly)
+	if not self.hframe or self.hInRefresh then return end
+	self.hInRefresh = true
+	local groups = (scrollOnly and self.hGroups) or PLS:HistoryGroups()
+	self.hGroups = groups
+	local viewH = self.hscroll and self.hscroll:GetHeight()
+	local cur = self.hscroll and self.hscroll:GetVerticalScroll()
+	local virtual = type(viewH) == "number" and viewH > 0 and type(cur) == "number"
+	local lo, hi = 0, 0
+	if virtual then lo, hi = cur - 2 * ROW_H, cur + viewH + 2 * ROW_H end
+	local function InView(top, h) return not virtual or (top + h >= lo and top <= hi) end
+	local y, n, heads, days, lines = 0, 0, 0, 0, 0
 	local lastDay
 
 	for gi, gr in ipairs(groups) do
-		if n >= 200 then break end
+		if lines >= 200 then break end
 		if gr.trash then y = y + ROW_H - GAP_H end
 		local day = gr.trash and lastDay or date("%d.%m.%Y", gr.t or 0)
 		local newDay = (day ~= lastDay)
 		if newDay then
 			lastDay = day
-			days = days + 1
-			local d = self:HistoryDay(days)
-			d:SetWidth(self:HW() - 10)
-			d:ClearAllPoints()
-			d:SetPoint("TOPLEFT", 0, -y)
-			d.text:SetText(day)
-			d.__day = day
-			d:Show()
+			if InView(y, DAY_H) then
+				days = days + 1
+				local d = self:HistoryDay(days)
+				d:SetWidth(self:HW() - 10)
+				d:ClearAllPoints()
+				d:SetPoint("TOPLEFT", 0, -y)
+				d.text:SetText(day)
+				d.__day = day
+				d:Show()
+			end
 			y = y + DAY_H
 		end
-		heads = heads + 1
-		local head = self:HistoryHead(heads)
+		local headShown = InView(y, HEAD_H)
+		if headShown then heads = heads + 1 end
+		local head = headShown and self:HistoryHead(heads)
+		if head then
 		head:SetWidth(self:HW() - 10)
 		head:ClearAllPoints()
 		head:SetPoint("TOPLEFT", 0, -y)
@@ -1463,6 +1521,7 @@ function PLS.UI:RefreshHistory()
 		head.line:SetPoint("TOPRIGHT", -HPAD, 0)
 		if gi > 1 and not newDay and not gr.trash then head.line:Show() else head.line:Hide() end
 		head:Show()
+		end
 		y = y + HEAD_H
 
 		local rows = gr.items
@@ -1477,6 +1536,8 @@ function PLS.UI:RefreshHistory()
 			end
 		end
 		for _, e in ipairs(rows) do
+			lines = lines + 1
+			if InView(y, ROW_H) then
 			n = n + 1
 			local row = self:HistoryRow(n)
 			row:SetWidth(self:HW() - 10)
@@ -1508,6 +1569,7 @@ function PLS.UI:RefreshHistory()
 			local lc = label and PLS.BY_KEY[label:upper()]
 			row.choice:SetText(label or "")
 			if lc then row.choice:SetTextColor(lc.r, lc.g, lc.b) end
+			end
 			y = y + ROW_H
 		end
 		y = y + GAP_H
@@ -1528,12 +1590,17 @@ function PLS.UI:RefreshHistory()
 	local view = (self.hscroll and self.hscroll:GetHeight()) or 0
 	if type(view) ~= "number" then view = 0 end
 	local max = math.max(0, y - view)
+	local clamped = false
 	if self.hslider then
 		self.hslider:SetMinMaxValues(0, max)
 		if max > 0 then self.hslider:Show() else self.hslider:Hide() end
 		local cur = (self.hscroll and self.hscroll:GetVerticalScroll()) or 0
 		if type(cur) ~= "number" then cur = 0 end
-		if cur > max then cur = max end
+		if cur > max then
+			cur = max
+			clamped = true
+			if self.hscroll then self.hscroll:SetVerticalScroll(cur) end
+		end
 		self.hslider:SetValue(cur)
 	end
 	self.hcount:SetText(PLS:HistoryCountText())
@@ -1545,6 +1612,8 @@ function PLS.UI:RefreshHistory()
 		if PLS:DB().logAccount then self.hacct.mark:Show() else self.hacct.mark:Hide() end
 	end
 	self.hframe:Show()
+	self.hInRefresh = false
+	if clamped and virtual then self:RefreshHistory(true) end
 end
 
 function PLS.UI:ToggleHistory()

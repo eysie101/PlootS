@@ -77,7 +77,12 @@ PLS.rolled = {}
 
 function PLS:MarkRolled(itemID)
 	itemID = tonumber(itemID)
-	if itemID then self.rolled[itemID] = GetTime() end
+	if not itemID then return end
+	local now, keepFor = GetTime(), self.ROLL_MEMORY or 300
+	for id, t in pairs(self.rolled) do
+		if now - t >= keepFor then self.rolled[id] = nil end
+	end
+	self.rolled[itemID] = now
 end
 
 function PLS:WasRolled(itemID)
@@ -218,7 +223,7 @@ function PLS:OnLootMessage(msg)
 	if owner == self:PlayerName() then
 		self:BroadcastRecord(rec, { owner })
 	end
-	if self.UI then self.UI:Show() end
+	if self.UI and not self:ClassHides(rec) then self.UI:Show() end
 end
 
 local cleu = CreateFrame("Frame")
