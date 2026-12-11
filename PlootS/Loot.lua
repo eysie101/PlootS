@@ -223,7 +223,7 @@ function PLS:OnLootMessage(msg)
 	if owner == self:PlayerName() then
 		self:BroadcastRecord(rec, { owner })
 	end
-	if self.UI and not self:ClassHides(rec) then self.UI:Show() end
+	self:AutoShow(rec)
 end
 
 local cleu = CreateFrame("Frame")

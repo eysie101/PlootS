@@ -4,7 +4,7 @@ local ADDON = ...
 PlootS = PlootS or {}
 local PLS = PlootS
 
-PLS.VERSION = "1.2.4"
+PLS.VERSION = "1.2.5"
 PLS.PREFIX  = "PLOOTSH"
 PLS.SEP     = "\001"
 PLS.TTL     = 2400
@@ -350,11 +350,18 @@ function PLS:HasRecent(itemID, owner, seconds)
 	return false
 end
 
-PLS.NEVER_SHOWN = { [34057] = true }
+PLS.NEVER_SHOWN = { [34057] = true, [131010] = true }
+
+function PLS:NeverShown(itemID)
+	if not itemID then return true end
+	if self.NEVER_SHOWN[itemID] then return true end
+	local class = select(6, GetItemInfo(itemID))
+	return class == "Money"
+end
 
 function PLS:CreateRecord(itemID, owner, boss, key, isTest)
 	itemID = tonumber(itemID)
-	if not itemID or self.NEVER_SHOWN[itemID] then return nil end
+	if self:NeverShown(itemID) then return nil end
 
 	isTest = isTest and true or false
 	key = key or (isTest and ("t" .. itemID)) or self:NewKey(itemID)
@@ -1195,7 +1202,7 @@ function PLS:OnAddonMessage(prefix, msg, channel, sender)
 				end
 			end
 			local quiet = self.quietUntil and GetTime() < self.quietUntil
-			if self.UI and news and (live or not quiet) and not self:ClassHides(rec) then self.UI:Show() end
+			if news and (live or not quiet) then self:AutoShow(rec) end
 		end
 	elseif cmd == "R" then
 		local key, age = strsplit(self.SEP, rest or "", 2)
@@ -1947,15 +1954,21 @@ function PLS:MarkKill(name, guid, rank, late)
 	end
 	self.combatSinceKill = false
 	self:GuessBoss(name, guid, rank or 1)
-	if self.HistoryAdd then
-		for _, k in ipairs(self.order) do
-			local r = self.records[k]
-			if r and not r.hist and not r.shared and not r.replayed
-				and (now - r.created) <= (late or self.KILL_LATE or 5) then
-				self:HistoryAdd(r)
-			end
+	local open
+	for _, k in ipairs(self.order) do
+		local r = self.records[k]
+		if r and not r.shared and not r.replayed
+			and (now - r.created) <= (late or self.KILL_LATE or 5) then
+			if self.HistoryAdd and not r.hist then self:HistoryAdd(r) end
+			if not r.test and not self:ClassHides(r) then open = true end
 		end
 	end
+	if open and self.UI then self.UI:Show() end
+end
+
+function PLS:AutoShow(rec)
+	if not self.UI or not rec or self:ClassHides(rec) then return end
+	if rec.test or rec.shared or self:KillWindow() then self.UI:Show() end
 end
 
 function PLS:HookDBM()
@@ -2200,6 +2213,7 @@ function PLS:UpdateItemInfo(onlyID)
 				rec.infoPending = nil
 				if rec.hist then rec.hist.n, rec.hist.q, rec.hist.ic = rec.name, rec.quality, rec.icon end
 				if not rec.test and not rec.shared and (quality or 1) < self:MinQuality() then drop = true end
+				if self:NeverShown(rec.itemID) then drop = true end
 				changed = true
 			elseif not rec.queriedAt or (GetTime() - rec.queriedAt) >= 5 then
 				rec.queriedAt = GetTime()
@@ -2482,7 +2496,17 @@ local WHITE = "Interface\\Buttons\\WHITE8X8"
 function PLS:History()
 	local db = self:DB()
 	if type(db.history) ~= "table" then db.history = {} end
-	return db.history
+	local h = db.history
+	if not self.neverSwept then
+		self.neverSwept = true
+		local n = 0
+		for j = 1, #h do
+			local e = h[j]
+			if not (type(e) == "table" and e.i and self:NeverShown(e.i)) then n = n + 1; h[n] = e end
+		end
+		for j = #h, n + 1, -1 do h[j] = nil end
+	end
+	return h
 end
 
 function PLS:CharKey()
@@ -2603,7 +2627,7 @@ end
 
 function PLS:HistoryTrash(itemID, winner, link)
 	itemID = tonumber(itemID)
-	if not itemID or self.NEVER_SHOWN[itemID] then return end
+	if self:NeverShown(itemID) then return end
 	local name, _, quality, icon = self:ItemInfo(itemID)
 	if not GetItemInfo(itemID) then
 		quality = nil
