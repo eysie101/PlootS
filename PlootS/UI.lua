@@ -1613,7 +1613,11 @@ function PLS.UI:RefreshHistory(scrollOnly)
 	end
 	self.hframe:Show()
 	self.hInRefresh = false
-	if clamped and virtual then self:RefreshHistory(true) end
+	if clamped and virtual and not self.hReclamp then
+		self.hReclamp = true
+		self:RefreshHistory(true)
+		self.hReclamp = false
+	end
 end
 
 function PLS.UI:ToggleHistory()
@@ -1621,6 +1625,7 @@ function PLS.UI:ToggleHistory()
 	if f:IsShown() then
 		f:Hide()
 	else
+		self.hInRefresh, self.hReclamp = false, false
 		self:RefreshHistory()
 	end
 end

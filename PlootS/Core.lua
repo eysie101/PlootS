@@ -4,7 +4,7 @@ local ADDON = ...
 PlootS = PlootS or {}
 local PLS = PlootS
 
-PLS.VERSION = "1.2.5"
+PLS.VERSION = "1.2.6"
 PLS.PREFIX  = "PLOOTSH"
 PLS.SEP     = "\001"
 PLS.TTL     = 2400
@@ -64,8 +64,25 @@ function PLS:PlayerClass()
 	return class
 end
 
+function PLS:KnownClasses()
+	local db = self:DB()
+	if type(db.classes) ~= "table" then db.classes = {} end
+	return db.classes
+end
+
+function PLS:RememberClass(name, class)
+	if type(name) == "string" and name ~= "" and type(class) == "string" and class ~= "" then
+		self:KnownClasses()[name] = class
+	end
+end
+
 function PLS:ClassColor(name)
 	local _, class = UnitClass(name or "")
+	if class then
+		self:RememberClass(name, class)
+	elseif name and name ~= "" then
+		class = self:KnownClasses()[name]
+	end
 	local c = class and RAID_CLASS_COLORS and RAID_CLASS_COLORS[class]
 	if c then return c.r, c.g, c.b end
 	return 0.86, 0.88, 0.90
@@ -2240,6 +2257,12 @@ function PLS:EV_GET_ITEM_INFO_RECEIVED(itemID)
 end
 
 function PLS:OnRosterChanged()
+	local raid = GetNumRaidMembers() or 0
+	local unit, count = (raid > 0) and "raid" or "party", (raid > 0) and raid or (GetNumPartyMembers() or 0)
+	for i = 1, count do
+		local _, class = UnitClass(unit .. i)
+		self:RememberClass(UnitName(unit .. i), class)
+	end
 	if self:InGroup() then
 		self.rosterSyncAt = GetTime() + 3
 	else
@@ -2261,6 +2284,7 @@ end
 
 function PLS:EV_PLAYER_LOGIN()
 	self.quietUntil = GetTime() + 30
+	self:RememberClass(UnitName("player"), select(2, UnitClass("player")))
 	self:BroadcastAnnounceState()
 	self:DB()
 	self:InitLoot()
