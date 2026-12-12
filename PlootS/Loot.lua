@@ -83,6 +83,18 @@ function PLS:MarkRolled(itemID)
 		if now - t >= keepFor then self.rolled[id] = nil end
 	end
 	self.rolled[itemID] = now
+	self:NoteRollStart(itemID)
+end
+
+PLS.rollBoss = {}
+function PLS:NoteRollStart(itemID)
+	local now, keepFor = GetTime(), self.ROLL_MEMORY or 300
+	for id, n in pairs(self.rollBoss) do
+		if now - n.at >= keepFor then self.rollBoss[id] = nil end
+	end
+	if self.rollBoss[itemID] then return end
+	local kill = self.KillWindow and self:KillWindow()
+	self.rollBoss[itemID] = { at = now, killAt = kill and self.lastKill or nil, b = kill and (self.bossGuess or "") or nil }
 end
 
 function PLS:WasRolled(itemID)
@@ -116,7 +128,12 @@ function PLS:CheckRollEnd(msg, id)
 		return
 	end
 	local link = msg:match("(|c%x+|Hitem:%d+[^|]*|h%[[^%]]*%]|h|r)")
-	self:HistoryTrash(tonumber(id), winner, link)
+	local note = self.rollBoss[tonumber(id)]
+	if note and note.killAt and self.HistoryRolledBoss then
+		self:HistoryRolledBoss(tonumber(id), winner, link, note)
+	else
+		self:HistoryTrash(tonumber(id), winner, link)
+	end
 end
 
 function PLS:InitLoot()

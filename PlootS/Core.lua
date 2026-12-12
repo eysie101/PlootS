@@ -4,7 +4,7 @@ local ADDON = ...
 PlootS = PlootS or {}
 local PLS = PlootS
 
-PLS.VERSION = "1.2.7"
+PLS.VERSION = "1.3.0"
 PLS.PREFIX  = "PLOOTSH"
 PLS.SEP     = "\001"
 PLS.TTL     = 2400
@@ -367,7 +367,8 @@ function PLS:HasRecent(itemID, owner, seconds)
 	return false
 end
 
-PLS.NEVER_SHOWN = { [34057] = true, [131010] = true, [133066] = true, [45038] = true }
+PLS.NEVER_SHOWN = { [34057] = true, [131010] = true, [133066] = true, [45038] = true,
+	[45857] = true, [45506] = true }
 
 function PLS:NeverShown(itemID)
 	if not itemID then return true end
@@ -385,6 +386,10 @@ function PLS:CreateRecord(itemID, owner, boss, key, isTest)
 
 	local gap = not self.lastBatch or (self:Now() - self.lastBatch) > (self.BATCH_GAP or 10)
 	if gap and self:RollRunning() then gap = false end
+	if gap and not isTest and self.lastBatch and self.lastKill and self.lastBatchKill == self.lastKill
+		and self:KillWindow() then
+		gap = false
+	end
 	if self.joining then
 		gap = false
 	elseif isTest then
@@ -394,7 +399,10 @@ function PLS:CreateRecord(itemID, owner, boss, key, isTest)
 		if gap and self.bossGuessAt and (self:Now() - self.bossGuessAt) > 120 then
 			self.bossGuess = nil
 		end
-		if gap then self.batchStart = self:Now() end
+		if gap then
+			self.batchStart = self:Now()
+			self.lastBatchKill = self:KillWindow() and self.lastKill or nil
+		end
 		self.lastBatch = self:Now()
 	end
 
@@ -2649,17 +2657,16 @@ function PLS:HistoryCount()
 	return #self:History()
 end
 
-function PLS:HistoryTrash(itemID, winner, link)
+function PLS:RolledEntry(itemID, winner, link)
 	itemID = tonumber(itemID)
-	if self:NeverShown(itemID) then return end
+	if self:NeverShown(itemID) then return nil end
 	local name, _, quality, icon = self:ItemInfo(itemID)
 	if not GetItemInfo(itemID) then
 		quality = nil
 		if link then name = link:match("%[([^%]]*)%]") or name end
 	end
-	if quality and quality < self:MinQuality() then return end
-	local h = self:History()
-	table.insert(h, {
+	if quality and quality < self:MinQuality() then return nil end
+	return {
 		t = self:Now(),
 		z = GetRealZoneText and (GetRealZoneText() or "") or "",
 		ch = self:CharKey(),
@@ -2669,8 +2676,25 @@ function PLS:HistoryTrash(itemID, winner, link)
 		ic = icon,
 		o = winner or "",
 		w = "",
-		tr = true,
-	})
+	}
+end
+
+function PLS:HistoryTrash(itemID, winner, link)
+	local e = self:RolledEntry(itemID, winner, link)
+	if not e then return end
+	e.tr = true
+	table.insert(self:History(), e)
+	self:HistoryTrim()
+	self:Dirty()
+end
+
+function PLS:HistoryRolledBoss(itemID, winner, link, note)
+	local e = self:RolledEntry(itemID, winner, link)
+	if not e then return end
+	local g = self.batchStart
+	if not (g and g >= note.killAt - 15 and g <= note.killAt + 120) then g = note.killAt end
+	e.g, e.b, e.rl = g, note.b or "", true
+	table.insert(self:History(), e)
 	self:HistoryTrim()
 	self:Dirty()
 end
@@ -2759,7 +2783,7 @@ function PLS:HistoryShownCount(showTrash)
 end
 
 function PLS:HistoryLabel(e)
-	if not e or e.tr then return nil end
+	if not e or e.tr or e.rl then return nil end
 	if not e.w or e.w == "" then return "Pass" end
 	local c = e.c and self.BY_ID[e.c]
 	return c and c.label or nil

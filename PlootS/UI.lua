@@ -12,6 +12,7 @@ local VOTE_H  = 15
 local ROWTOP  = 46
 local MAXV    = 10
 local MAXH    = 470
+local BODY_MIN, BODY_MAX = 150, 1000
 
 local WHITE = "Interface\\Buttons\\WHITE8X8"
 
@@ -26,6 +27,38 @@ end
 
 local function SetC(tex, c, a)
 	tex:SetVertexColor(c[1], c[2], c[3], a or c[4] or 1)
+end
+
+local GRIP = 14
+local function MakeGrip(f, onDown, onUp)
+	local grip = CreateFrame("Button", nil, f)
+	grip:SetSize(GRIP, GRIP)
+	grip:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -1, 1)
+	grip:SetFrameLevel(f:GetFrameLevel() + 5)
+	grip.dots = {}
+	for _, stroke in ipairs({ { 3, 5 }, { 7, 3 } }) do
+		for k = 0, stroke[2] - 1 do
+			local d = Solid(grip, "OVERLAY")
+			d:SetSize(2, 2)
+			d:SetPoint("BOTTOMLEFT", stroke[1] + 2 * k, 1 + 2 * k)
+			d:SetVertexColor(PLS.P.muted[1], PLS.P.muted[2], PLS.P.muted[3], 0.9)
+			grip.dots[#grip.dots + 1] = d
+		end
+	end
+	local function GripColour(r, g, b)
+		for _, d in ipairs(grip.dots) do d:SetVertexColor(r, g, b, 0.9) end
+	end
+	grip:SetScript("OnEnter", function() GripColour(PLS.P.gold[1], PLS.P.gold[2], PLS.P.gold[3]) end)
+	grip:SetScript("OnLeave", function() GripColour(PLS.P.muted[1], PLS.P.muted[2], PLS.P.muted[3]) end)
+	grip:SetScript("OnMouseDown", function()
+		if onDown then onDown() end
+		f:StartSizing("BOTTOM")
+	end)
+	grip:SetScript("OnMouseUp", function()
+		f:StopMovingOrSizing()
+		if onUp then onUp() end
+	end)
+	return grip
 end
 
 local function QColor(q)
@@ -501,6 +534,9 @@ function UI:Create()
 		local point, _, relPoint, x, y = self_:GetPoint(1)
 		PLS:DB().point = { point, relPoint, x, y }
 	end)
+	f:SetResizable(true)
+	f:SetMinResize(W, HEADER + 2 + BODY_MIN + 23)
+	f:SetMaxResize(W, HEADER + 2 + BODY_MAX + 23)
 	f:Hide()
 
 	for _, side in ipairs({ "TOP", "BOTTOM", "LEFT", "RIGHT" }) do
@@ -751,6 +787,15 @@ function UI:Create()
 	self.content = content
 	self.slider  = slider
 
+	self.grip = MakeGrip(f, function() UI.sizing = true end, function()
+		UI.sizing = nil
+		local h = (tonumber(f:GetHeight()) or 0) - (HEADER + 2 + 23)
+		PLS:DB().bodyMax = math.max(BODY_MIN, math.min(BODY_MAX, math.floor(h + 0.5)))
+		local point, _, relPoint, x, y = f:GetPoint(1)
+		if point then PLS:DB().point = { point, relPoint, x, y } end
+		UI:Refresh()
+	end)
+
 	local p = PLS:DB().point
 	if p then
 		f:ClearAllPoints()
@@ -828,13 +873,14 @@ function UI:Refresh()
 		self.scroll:SetVerticalScroll(0)
 	end
 
+	local maxH = self:BodyMax()
 	if idx == 0 then
 		self.bodyH = infoH
 	else
-		self.bodyH = math.min(y, MAXH)
+		self.bodyH = math.min(y, maxH)
 	end
 
-	local max = (idx > 0) and math.max(0, y - MAXH) or 0
+	local max = (idx > 0) and math.max(0, y - maxH) or 0
 	if self.slider then
 		self.slider:SetMinMaxValues(0, max)
 		if max > 0 then self.slider:Show() else self.slider:Hide() end
@@ -859,6 +905,12 @@ function UI:Refresh()
 
 	self.zone:SetText(GetRealZoneText() or "")
 	self:LayoutNote()
+end
+
+function UI:BodyMax()
+	local v = tonumber(PLS:DB().bodyMax)
+	if not v then return MAXH end
+	return math.max(BODY_MIN, math.min(BODY_MAX, v))
 end
 
 function UI:RefreshMode()
@@ -900,7 +952,7 @@ function UI:RefreshMode()
 		self.annBtn:Hide()
 	end
 
-	local right = -7
+	local right = -7 - (GRIP + 4)
 	self.histBtn.label:SetText("History")
 	self.histBtn.label:SetTextColor(PLS.P.text[1], PLS.P.text[2], PLS.P.text[3])
 	self.histBtn.top:SetVertexColor(PLS.P.gold[1], PLS.P.gold[2], PLS.P.gold[3], 0.55)
@@ -962,7 +1014,9 @@ function UI:LayoutNote()
 		if not h or h <= 0 then h = 60 end
 		self.dung:SetTexCoord(0, w / 128, 0, h / 128)
 	end
-	self.frame:SetHeight(HEADER + 2 + (self.bodyH or 60) + (showBar and 23 or 1))
+	if not self.sizing then
+		self.frame:SetHeight(HEADER + 2 + (self.bodyH or 60) + (showBar and 23 or 1))
+	end
 end
 
 function UI:Note(text)
@@ -1029,7 +1083,7 @@ function PLS.UI:HistoryShown()
 end
 
 function PLS.UI:HistoryResized(w)
-	w = math.max(HW, tonumber(w) or HW)
+	w = HW
 	self.hw = w
 	if self.hcontent then self.hcontent:SetWidth(w - 10) end
 	if self.hcount then self.hcount:SetWidth(CountWidth(w)) end
@@ -1055,12 +1109,11 @@ function PLS.UI:CreateHistory()
 	end)
 	f:SetResizable(true)
 	f:SetMinResize(HW, HMINH)
-	f:SetMaxResize(HW + 500, 1000)
+	f:SetMaxResize(HW, 1000)
 	local hs = PLS:DB().hsize
-	if type(hs) == "table" and tonumber(hs[1]) and tonumber(hs[2]) then
-		self.hw = math.max(HW, hs[1])
-		f:SetWidth(self.hw)
-		f:SetHeight(math.max(HMINH, hs[2]))
+	if type(hs) == "table" and tonumber(hs[2]) then
+		self.hw = HW
+		f:SetHeight(math.max(HMINH, math.min(1000, hs[2])))
 	end
 	f:SetScript("OnSizeChanged", function(s, w) PLS.UI:HistoryResized(w) end)
 	f:Hide()
@@ -1292,33 +1345,11 @@ function PLS.UI:CreateHistory()
 	end)
 	self.hreset = reset
 
-	local grip = CreateFrame("Button", nil, f)
-	grip:SetSize(HGRIP, HGRIP)
-	grip:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -1, 1)
-	grip:SetFrameLevel(f:GetFrameLevel() + 5)
-	grip.dots = {}
-	for _, stroke in ipairs({ { 3, 5 }, { 7, 3 } }) do
-		for k = 0, stroke[2] - 1 do
-			local d = Solid(grip, "OVERLAY")
-			d:SetSize(2, 2)
-			d:SetPoint("BOTTOMLEFT", stroke[1] + 2 * k, 1 + 2 * k)
-			d:SetVertexColor(PLS.P.muted[1], PLS.P.muted[2], PLS.P.muted[3], 0.9)
-			grip.dots[#grip.dots + 1] = d
-		end
-	end
-	local function GripColour(r, g, b)
-		for _, d in ipairs(grip.dots) do d:SetVertexColor(r, g, b, 0.9) end
-	end
-	grip:SetScript("OnEnter", function() GripColour(PLS.P.gold[1], PLS.P.gold[2], PLS.P.gold[3]) end)
-	grip:SetScript("OnLeave", function() GripColour(PLS.P.muted[1], PLS.P.muted[2], PLS.P.muted[3]) end)
-	grip:SetScript("OnMouseDown", function() f:StartSizing("BOTTOMRIGHT") end)
-	grip:SetScript("OnMouseUp", function()
-		f:StopMovingOrSizing()
-		PLS:DB().hsize = { f:GetWidth(), f:GetHeight() }
+	self.hgrip = MakeGrip(f, nil, function()
+		PLS:DB().hsize = { HW, f:GetHeight() }
 		local point, _, relPoint, x, y = f:GetPoint(1)
 		PLS:DB().hpoint = { point, relPoint, x, y }
 	end)
-	self.hgrip = grip
 
 	self.hframe = f
 	self.hscroll = scroll
