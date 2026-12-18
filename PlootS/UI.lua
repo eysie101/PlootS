@@ -734,6 +734,36 @@ function UI:Create()
 	cls:Hide()
 	self.classBtn = cls
 
+	local auto = CreateFrame("Button", nil, footer)
+	auto:SetSize(18, 18)
+	auto.bg = Solid(auto, "BACKGROUND")
+	auto.bg:SetAllPoints(auto)
+	auto.bg:SetVertexColor(0.098, 0.106, 0.125, 1)
+	auto.mark = Solid(auto, "ARTWORK")
+	auto.mark:SetPoint("TOPLEFT", 5, -5)
+	auto.mark:SetPoint("BOTTOMRIGHT", -5, 5)
+	auto.mark:SetVertexColor(0.45, 0.82, 0.55, 1)
+	local function OpenTipShow(s)
+		GameTooltip:SetOwner(s, "ANCHOR_TOPRIGHT")
+		GameTooltip:SetText(UI:OpenTip())
+		GameTooltip:Show()
+	end
+	auto:SetScript("OnEnter", function(s)
+		s.bg:SetVertexColor(0.160, 0.172, 0.200, 1)
+		OpenTipShow(s)
+	end)
+	auto:SetScript("OnLeave", function(s)
+		s.bg:SetVertexColor(0.098, 0.106, 0.125, 1)
+		GameTooltip:Hide()
+	end)
+	auto:SetScript("OnClick", function(s)
+		PLS:DB().autoOpen = not PLS:DB().autoOpen
+		UI:RefreshMode()
+		OpenTipShow(s)
+	end)
+	auto:Hide()
+	self.openBtn = auto
+
 	self.annBtn = BarButton(92, function()
 		if not PLS:CanAnnounce() then return end
 		PLS:SetAnnounce(not PLS:DB().announce)
@@ -972,6 +1002,11 @@ function UI:RefreshMode()
 	self.classBtn:SetPoint("RIGHT", right, 0)
 	self.classBtn:Show()
 	right = right - 22
+	if PLS:DB().autoOpen then self.openBtn.mark:Show() else self.openBtn.mark:Hide() end
+	self.openBtn:ClearAllPoints()
+	self.openBtn:SetPoint("RIGHT", right, 0)
+	self.openBtn:Show()
+	right = right - 22
 	if canAnn then
 		self.annBtn:ClearAllPoints()
 		self.annBtn:SetPoint("RIGHT", right, 0)
@@ -992,6 +1027,10 @@ end
 
 function UI:ClassTip()
 	return PLS:DB().classOnly and "Show all" or "Only show my class"
+end
+
+function UI:OpenTip()
+	return PLS:DB().autoOpen and "Don't open on new loot" or "Open on new loot"
 end
 
 function UI:LayoutNote()
@@ -1075,7 +1114,7 @@ function PLS.UI:HW()
 end
 
 local function CountWidth(w)
-	return w - 2 - 10 - (4 + HGRIP + 18 + 4 + 88 + 4 + 18 + 4 + 18) - 6
+	return w - 2 - 10 - (4 + HGRIP + 88 + 4 + 18 + 4 + 18) - 6
 end
 
 function PLS.UI:HistoryShown()
@@ -1180,6 +1219,32 @@ function PLS.UI:CreateHistory()
 		s.label:SetTextColor(PLS.P.muted[1], PLS.P.muted[2], PLS.P.muted[3])
 	end)
 
+	local reset = CreateFrame("Button", nil, f)
+	reset:SetSize(18, 18)
+	reset:SetPoint("RIGHT", close, "LEFT", -2, 0)
+	reset.bg = Solid(reset, "BACKGROUND")
+	reset.bg:SetAllPoints(reset)
+	reset.bg:SetVertexColor(0.098, 0.106, 0.125, 1)
+	reset.label = reset:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+	reset.label:SetPoint("CENTER", 0, 0)
+	reset.label:SetText("C")
+	reset.label:SetTextColor(0.92, 0.45, 0.42)
+	reset:SetScript("OnEnter", function(s)
+		s.bg:SetVertexColor(0.160, 0.172, 0.200, 1)
+		GameTooltip:SetOwner(s, "ANCHOR_TOPRIGHT")
+		GameTooltip:SetText("Clear all")
+		GameTooltip:Show()
+	end)
+	reset:SetScript("OnLeave", function(s)
+		s.bg:SetVertexColor(0.098, 0.106, 0.125, 1)
+		GameTooltip:Hide()
+	end)
+	reset:SetScript("OnDoubleClick", function()
+		PLS:HistoryReset()
+		PLS.UI:RefreshHistory()
+	end)
+	self.hreset = reset
+
 	local scroll = CreateFrame("ScrollFrame", "PlootSHistoryScroll", f)
 	scroll:SetPoint("TOPLEFT", 1, -(HHEADER + 2))
 	scroll:SetPoint("BOTTOMRIGHT", -9, 25)
@@ -1240,7 +1305,7 @@ function PLS.UI:CreateHistory()
 
 	local mode = CreateFrame("Button", nil, f)
 	mode:SetSize(88, 18)
-	mode:SetPoint("RIGHT", footer, "RIGHT", -(4 + HGRIP + 18 + 4), 0)
+	mode:SetPoint("RIGHT", footer, "RIGHT", -(4 + HGRIP), 0)
 	mode.bg = Solid(mode, "BACKGROUND")
 	mode.bg:SetAllPoints(mode)
 	mode.bg:SetVertexColor(0.098, 0.106, 0.125, 1)
@@ -1303,47 +1368,6 @@ function PLS.UI:CreateHistory()
 	end, function()
 		PLS:DB().logAccount = not PLS:DB().logAccount
 	end)
-
-	local reset = CreateFrame("Button", nil, f)
-	reset.armed = 0
-	reset:SetSize(18, 18)
-	reset:SetPoint("RIGHT", footer, "RIGHT", -(4 + HGRIP), 0)
-	reset.bg = Solid(reset, "BACKGROUND")
-	reset.bg:SetAllPoints(reset)
-	reset.bg:SetVertexColor(0.098, 0.106, 0.125, 1)
-	reset.label = reset:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-	reset.label:SetPoint("CENTER", 0, 0)
-	reset.label:SetText("C")
-	reset.label:SetTextColor(0.92, 0.45, 0.42)
-	reset:SetScript("OnEnter", function(s)
-		s.bg:SetVertexColor(0.160, 0.172, 0.200, 1)
-		GameTooltip:SetOwner(s, "ANCHOR_TOPRIGHT")
-		GameTooltip:SetText("Clear my history")
-		GameTooltip:AddLine("Click twice. Only your own log; the loot on the board stays.", 1, 1, 1, true)
-		GameTooltip:Show()
-	end)
-	reset:SetScript("OnLeave", function(s)
-		s.bg:SetVertexColor(0.098, 0.106, 0.125, 1)
-		GameTooltip:Hide()
-	end)
-	reset:SetScript("OnClick", function(s)
-		if GetTime() < (s.armed or 0) then
-			PLS:HistoryReset()
-			s.armed = 0
-			s.label:SetText("C")
-			PLS.UI:RefreshHistory()
-			return
-		end
-		s.armed = GetTime() + 4
-		s.label:SetText("?")
-	end)
-	reset:SetScript("OnUpdate", function(s)
-		if (s.armed or 0) > 0 and GetTime() >= s.armed then
-			s.armed = 0
-			s.label:SetText("C")
-		end
-	end)
-	self.hreset = reset
 
 	self.hgrip = MakeGrip(f, nil, function()
 		PLS:DB().hsize = { HW, f:GetHeight() }
@@ -1449,7 +1473,6 @@ function PLS.UI:HistoryHead(i)
 		s.bg:SetVertexColor(0.160, 0.172, 0.200, 1)
 		GameTooltip:SetOwner(s, "ANCHOR_TOPRIGHT")
 		GameTooltip:SetText("Delete this drop")
-		GameTooltip:AddLine("Click twice. Only from your own log; the loot on the board stays.", 1, 1, 1, true)
 		GameTooltip:Show()
 	end)
 	del:SetScript("OnLeave", function(s)

@@ -4,7 +4,7 @@ local ADDON = ...
 PlootS = PlootS or {}
 local PLS = PlootS
 
-PLS.VERSION = "1.3.0"
+PLS.VERSION = "1.4.0"
 PLS.PREFIX  = "PLOOTSH"
 PLS.SEP     = "\001"
 PLS.TTL     = 2400
@@ -1518,6 +1518,7 @@ local DEFAULTS = {
 	logAccount = false,
 	view       = "rolls",
 	classOnly  = false,
+	autoOpen   = true,
 	cfgVersion = 5,
 }
 
@@ -1988,12 +1989,16 @@ function PLS:MarkKill(name, guid, rank, late)
 			if not r.test and not self:ClassHides(r) then open = true end
 		end
 	end
-	if open and self.UI then self.UI:Show() end
+	if open then self:OpenByItself() end
+end
+
+function PLS:OpenByItself()
+	if self.UI and self:DB().autoOpen then self.UI:Show() end
 end
 
 function PLS:AutoShow(rec)
 	if not self.UI or not rec or self:ClassHides(rec) then return end
-	if rec.test or rec.shared or self:KillWindow() then self.UI:Show() end
+	if rec.test or rec.shared or self:KillWindow() then self:OpenByItself() end
 end
 
 function PLS:HookDBM()
