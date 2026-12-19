@@ -66,6 +66,7 @@ function UI:OpenTestPicker()
 	end
 
 	local f = CreateFrame("Frame", "PlootSTest", UIParent)
+	if PLS.UI and PLS.UI.RegisterEsc then PLS.UI:RegisterEsc("PlootSTest") end
 	f:SetWidth(356)
 	f:SetHeight(320)
 	f:SetPoint("CENTER", 0, 0)

@@ -656,11 +656,97 @@ function UI:TickTimers()
 	end
 end
 
+function UI:RegisterEsc(name)
+	local list = _G.UISpecialFrames
+	if type(list) ~= "table" or not name then return end
+	for _, n in ipairs(list) do
+		if n == name then return end
+	end
+	list[#list + 1] = name
+end
+
+local MM_RADIUS = 80
+
+function UI:CreateMinimapButton()
+	if self.mmButton then return self.mmButton end
+	local mm = _G.Minimap
+	if not mm then return nil end
+	local b = CreateFrame("Button", "PlootSMinimapButton", mm)
+	b:SetSize(31, 31)
+	b:SetFrameStrata("MEDIUM")
+	b:SetFrameLevel(8)
+	b:SetHighlightTexture("Interface\\Minimap\\UI-Minimap-ZoomButton-Highlight")
+	b.bg = b:CreateTexture(nil, "BACKGROUND")
+	b.bg:SetTexture("Interface\\Minimap\\UI-Minimap-Background")
+	b.bg:SetSize(20, 20)
+	b.bg:SetPoint("TOPLEFT", 7, -5)
+	b.icon = b:CreateTexture(nil, "ARTWORK")
+	b.icon:SetTexture("Interface\\Icons\\INV_Misc_Gift_01")
+	b.icon:SetSize(20, 20)
+	b.icon:SetPoint("TOPLEFT", 6, -6)
+	b.border = b:CreateTexture(nil, "OVERLAY")
+	b.border:SetTexture("Interface\\Minimap\\MiniMap-TrackingBorder")
+	b.border:SetSize(53, 53)
+	b.border:SetPoint("TOPLEFT", 0, 0)
+	b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+	b:RegisterForDrag("LeftButton")
+	b:SetScript("OnClick", function(_, button)
+		GameTooltip:Hide()
+		if button == "RightButton" then UI:ToggleHistory() else UI:Toggle() end
+	end)
+	b:SetScript("OnDragStart", function(s)
+		GameTooltip:Hide()
+		s:SetScript("OnUpdate", function() UI:MinimapDrag() end)
+	end)
+	b:SetScript("OnDragStop", function(s) s:SetScript("OnUpdate", nil) end)
+	b:SetScript("OnEnter", function(s)
+		GameTooltip:SetOwner(s, "ANCHOR_LEFT")
+		GameTooltip:SetText("PlootS")
+		GameTooltip:AddLine("Left-click: window", 1, 1, 1)
+		GameTooltip:AddLine("Right-click: Log", 1, 1, 1)
+		GameTooltip:Show()
+	end)
+	b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+	self.mmButton = b
+	self:PlaceMinimapButton()
+	self:RefreshMinimapButton()
+	return b
+end
+
+function UI:PlaceMinimapButton()
+	local b, mm = self.mmButton, _G.Minimap
+	if not (b and mm) then return end
+	local a = math.rad(tonumber(PLS:DB().minimapAngle) or 225)
+	b:ClearAllPoints()
+	b:SetPoint("CENTER", mm, "CENTER", MM_RADIUS * math.cos(a), MM_RADIUS * math.sin(a))
+end
+
+function UI:MinimapDrag()
+	local mm = _G.Minimap
+	if not mm then return end
+	local mx, my = mm:GetCenter()
+	local scale = mm:GetEffectiveScale()
+	if type(scale) ~= "number" or scale <= 0 then scale = 1 end
+	local cx, cy = GetCursorPosition()
+	cx, cy = (cx or 0) / scale, (cy or 0) / scale
+	PLS:DB().minimapAngle = math.deg(math.atan2(cy - (tonumber(my) or 0), cx - (tonumber(mx) or 0))) % 360
+	self:PlaceMinimapButton()
+end
+
+function UI:RefreshMinimapButton()
+	local b = self.mmButton
+	if not b then return end
+	if PLS:DB().minimapHide then b:Hide() else b:Show() end
+end
+
 function UI:Create()
 	if self.frame then return self.frame end
+	self:CreateMinimapButton()
 	self.pool = {}
 
 	local f = CreateFrame("Frame", "PlootSFrame", UIParent)
+	UI:RegisterEsc("PlootSFrame")
+	f:SetScript("OnHide", function() UI:HideLcList() end)
 	f:SetWidth(W)
 	f:SetHeight(HEADER + 80)
 	f:SetFrameStrata("DIALOG")
@@ -1326,6 +1412,7 @@ function PLS.UI:CreateHistory()
 	if self.hframe then return self.hframe end
 
 	local f = CreateFrame("Frame", "PlootSHistory", UIParent)
+	UI:RegisterEsc("PlootSHistory")
 	f:SetWidth(HW)
 	f:SetHeight(HHEADER + 240)
 	f:SetFrameStrata("DIALOG")

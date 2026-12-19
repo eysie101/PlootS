@@ -4,7 +4,7 @@ local ADDON = ...
 PlootS = PlootS or {}
 local PLS = PlootS
 
-PLS.VERSION = "2.0.2"
+PLS.VERSION = "2.0.3"
 PLS.PREFIX  = "PLOOTSH"
 PLS.SEP     = "\001"
 PLS.TTL     = 2400
@@ -2054,7 +2054,7 @@ function PLS:AnnounceText(rec, names)
 	if not rec then return nil end
 	names = names or rec.ownerList or { rec.owner or "?" }
 	local link = rec.link or ("[" .. tostring(rec.name or "?") .. "]")
-	local tail = " dropped " .. link
+	local tail = " looted " .. link
 	local lines = {}
 	local function Group(list, t)
 		local cur = ""
@@ -2738,6 +2738,9 @@ function PLS:Slash(text)
 		if self.UI then
 			if self.UI.ShowStatus then self.UI:ShowStatus() else self.UI:Show() end
 		end
+	elseif cmd == "minimap" then
+		self:DB().minimapHide = not self:DB().minimapHide
+		if self.UI and self.UI.RefreshMinimapButton then self.UI:RefreshMinimapButton() end
 	elseif cmd == "sync" then
 		self:RequestSync()
 		self:Reveal()
@@ -2759,6 +2762,7 @@ PLS.HELP = {
 	"/pls reset - empty log",
 	"/pls status",
 	"/pls sync",
+	"/pls minimap - show / hide the button",
 }
 
 function PLS:Help()
