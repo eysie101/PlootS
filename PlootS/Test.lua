@@ -233,9 +233,6 @@ function UI:FillPicker()
 		if cur > max then cur = max end
 		bar:SetValue(cur)
 	end
-	if #items == 0 then
-		PLS:Note("No items in your bags.")
-	end
 end
 
 SLASH_PLOOTSTEST1 = nil

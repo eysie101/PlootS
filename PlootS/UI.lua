@@ -16,6 +16,10 @@ local BODY_MIN, BODY_MAX = 150, 1000
 
 local WHITE = "Interface\\Buttons\\WHITE8X8"
 
+local LC_W, LC_H = 70, 16
+local LC_X = PAD + 66 + 8
+local LIST_ROWS, LIST_H = 12, 14
+
 local NEXT_VIEW = { rolls = "winner", winner = "trades", trades = "rolls" }
 local VIEW_TIP  = { rolls = "Show rolls", winner = "Only show winner", trades = "Only show trades" }
 
@@ -148,6 +152,70 @@ function UI:MakeRow()
 	row.badge:SetText("YOUR LOOT")
 	row.badge:SetTextColor(PLS.P.gold[1], PLS.P.gold[2], PLS.P.gold[3])
 
+	local function Box(w, h)
+		local bx = CreateFrame("Button", nil, row)
+		bx:SetSize(w, h)
+		bx.bg = Solid(bx, "BACKGROUND")
+		bx.bg:SetAllPoints(bx)
+		SetC(bx.bg, PLS.P.btn)
+		bx.top = Solid(bx, "ARTWORK")
+		bx.top:SetHeight(1)
+		bx.top:SetPoint("TOPLEFT", 0, 0)
+		bx.top:SetPoint("TOPRIGHT", 0, 0)
+		bx.top:SetVertexColor(1, 1, 1, 0.07)
+		bx:SetScript("OnEnter", function(self)
+			SetC(self.bg, PLS.P.btnHov)
+			if self.tip then
+				GameTooltip:SetOwner(self, "ANCHOR_TOPRIGHT")
+				GameTooltip:SetText(self.tip)
+				GameTooltip:Show()
+			end
+		end)
+		bx:SetScript("OnLeave", function(self)
+			SetC(self.bg, PLS.P.btn)
+			GameTooltip:Hide()
+		end)
+		bx:Hide()
+		return bx
+	end
+	row.lcBtn = Box(LC_W, LC_H)
+	row.lcBtn:SetPoint("TOPRIGHT", -LC_X, -7)
+	row.lcBtn.tip = "Loot Council"
+	row.lcBtn.label = row.lcBtn:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+	row.lcBtn.label:SetPoint("CENTER", 0, 0)
+	row.lcBtn.label:SetText("LC")
+	row.lcBtn.label:SetTextColor(PLS.P.gold[1], PLS.P.gold[2], PLS.P.gold[3])
+	row.lcBtn:SetScript("OnClick", function(self)
+		UI:HideLcList()
+		if self.rec then PLS:LcPress(self.rec) end
+		UI:Refresh()
+	end)
+
+	row.lcDrop = Box(LC_W, LC_H)
+	row.lcDrop:SetPoint("TOPRIGHT", -LC_X, -(7 + LC_H + 2))
+	row.lcDrop.text = row.lcDrop:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+	row.lcDrop.text:SetPoint("LEFT", 4, 0)
+	row.lcDrop.text:SetPoint("RIGHT", -4, 0)
+	row.lcDrop.text:SetJustifyH("LEFT")
+	row.lcDrop.text:SetWordWrap(false)
+	row.lcDrop:SetScript("OnClick", function(self)
+		if self.rec then UI:ToggleLcList(self, self.rec) end
+	end)
+
+	row.lcOk = Box(LC_H, LC_H)
+	row.lcOk:SetPoint("LEFT", row.lcDrop, "RIGHT", 4, 0)
+	row.lcOk.check = row.lcOk:CreateTexture(nil, "OVERLAY")
+	row.lcOk.check:SetTexture("Interface\\Buttons\\UI-CheckBox-Check")
+	row.lcOk.check:SetPoint("TOPLEFT", -2, 2)
+	row.lcOk.check:SetPoint("BOTTOMRIGHT", 2, -2)
+	row.lcOk.check:SetVertexColor(0.45, 0.82, 0.55, 1)
+	row.lcOk:SetScript("OnClick", function(self)
+		local rec = self.rec
+		UI:HideLcList()
+		if rec and rec.lcPick then PLS:LcConfirm(rec, rec.lcPick) end
+		UI:Refresh()
+	end)
+
 	row.votes = {}
 	for i = 1, MAXV do
 		local v = CreateFrame("Frame", nil, row)
@@ -276,7 +344,10 @@ function UI:UpdateRow(row, rec)
 	local labelW = TextWidth(row.byLabel, rec.test and "test share by"
 		or (many and (rec.count .. "x looted by") or "looted by"))
 	local nameX = PAD + 40 + labelW + 3
-	local nameW = math.max(60, (W - 2) - PAD - nameX)
+	local lc = (not showOnly) and PLS:CanLC()
+	local rightX = lc and ((W - 2) - LC_X - LC_W - 6) or ((W - 2) - PAD)
+	row.name:SetWidth(rightX - (PAD + 40) - (lc and 0 or 66))
+	local nameW = math.max(60, rightX - nameX)
 	row.byName:ClearAllPoints()
 	row.byName:SetPoint("TOPLEFT", row.byLabel, "TOPRIGHT", 3, 0)
 	row.byName:SetWidth(nameW)
@@ -314,6 +385,31 @@ function UI:UpdateRow(row, rec)
 		row.byName:SetTextColor(cr, cg, cb)
 	end
 	if isOwner and not rec.test then row.badge:Show() else row.badge:Hide() end
+
+	local held = lc and rec.lc and rec.lc.open
+	row.lcBtn.rec, row.lcDrop.rec, row.lcOk.rec = rec, rec, rec
+	if lc then
+		row.lcBtn.top:SetVertexColor(PLS.P.gold[1], PLS.P.gold[2], PLS.P.gold[3], held and 1 or 0.35)
+		row.lcBtn:Show()
+	else
+		row.lcBtn:Hide()
+	end
+	if held then
+		if rec.lcPick then
+			local pr, pg, pb = PLS:ClassColor(rec.lcPick)
+			row.lcDrop.text:SetText(rec.lcPick)
+			row.lcDrop.text:SetTextColor(pr, pg, pb)
+			row.lcOk:Show()
+		else
+			row.lcDrop.text:SetText("Name")
+			row.lcDrop.text:SetTextColor(PLS.P.dim[1], PLS.P.dim[2], PLS.P.dim[3])
+			row.lcOk:Hide()
+		end
+		row.lcDrop:Show()
+	else
+		row.lcDrop:Hide()
+		row.lcOk:Hide()
+	end
 
 	local top = ROWTOP + subExtra
 	local y = -top
@@ -482,8 +578,7 @@ end
 
 function UI:DrawTimer(row, rec)
 	local r, g, b = QColor(rec.quality)
-	local total = (rec.expires - rec.created)
-	local left = math.max(0, rec.expires - PLS.Now())
+	local left, total = PLS:TimeLeft(rec)
 	row.timer:ClearAllPoints()
 	row.timer:SetPoint("BOTTOMLEFT", 0, 0)
 	row.timer:SetWidth(math.max(1, (W - 2) * (left / math.max(total, 1))))
@@ -499,6 +594,8 @@ function UI:DrawTimer(row, rec)
 	row.timerText:SetPoint("BOTTOMRIGHT", -PAD, 4)
 	if rec.closed then
 		row.timerText:SetText("closed")
+	elseif rec.lc and rec.lc.open then
+		row.timerText:SetText("LC")
 	else
 		row.timerText:SetText(string.format("%ds", math.floor(left + 0.5)))
 	end
@@ -621,16 +718,9 @@ function UI:Create()
 	footer.line:SetPoint("TOPRIGHT", 0, 0)
 	footer.line:SetHeight(1)
 	SetC(footer.line, PLS.P.line)
-	footer.text = footer:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-	footer.text:SetPoint("LEFT", 11, 0)
-	footer.text:SetPoint("RIGHT", -11, 0)
-	footer.text:SetJustifyH("LEFT")
-	footer.text:SetWordWrap(false)
-	footer.text:SetTextColor(PLS.P.muted[1], PLS.P.muted[2], PLS.P.muted[3])
 	footer:Hide()
 
 	self.footer = footer
-	self.note = footer.text
 
 	local function BarButton(width, onClick)
 		local b = CreateFrame("Button", nil, footer)
@@ -767,7 +857,6 @@ function UI:Create()
 	self.annBtn = BarButton(92, function()
 		if not PLS:CanAnnounce() then return end
 		PLS:SetAnnounce(not PLS:DB().announce)
-		PLS:Say("Auto-announce " .. (PLS:DB().announce and "on" or "off"))
 		UI:RefreshMode()
 	end)
 
@@ -844,6 +933,8 @@ end
 
 function UI:Refresh()
 	if not self.frame then return end
+	local lr = self.lcList and self.lcList.rec
+	if lr and not (lr.lc and lr.lc.open and PLS.records[lr.key] == lr) then self:HideLcList() end
 
 	local trades = PLS:DB().view == "trades" and PLS:EffectiveMode() ~= "show"
 	local function Visible(rec)
@@ -934,7 +1025,7 @@ function UI:Refresh()
 	end
 
 	self.zone:SetText(GetRealZoneText() or "")
-	self:LayoutNote()
+	self:LayoutFooter()
 end
 
 function UI:BodyMax()
@@ -951,7 +1042,7 @@ function UI:RefreshMode()
 
 	if leader then
 		self.modeBtn:Show()
-		self.modeBtn.label:SetText(mode == "roll" and "Only Show Loot" or "Roll Loot")
+		self.modeBtn.label:SetText(mode == "roll" and "Show Loot" or "Roll Loot")
 		if mode == "roll" then
 			self.modeBtn.label:SetTextColor(PLS.P.text[1], PLS.P.text[2], PLS.P.text[3])
 			self.modeBtn.top:SetVertexColor(0.38, 0.66, 1.00, 0.80)
@@ -983,7 +1074,7 @@ function UI:RefreshMode()
 	end
 
 	local right = -7 - (GRIP + 4)
-	self.histBtn.label:SetText("History")
+	self.histBtn.label:SetText("Log")
 	self.histBtn.label:SetTextColor(PLS.P.text[1], PLS.P.text[2], PLS.P.text[3])
 	self.histBtn.top:SetVertexColor(PLS.P.gold[1], PLS.P.gold[2], PLS.P.gold[3], 0.55)
 	self.histBtn:ClearAllPoints()
@@ -1015,9 +1106,7 @@ function UI:RefreshMode()
 	if leader then
 		self.modeBtn:ClearAllPoints()
 		self.modeBtn:SetPoint("RIGHT", right, 0)
-		right = right - 108
 	end
-	self.note:SetPoint("RIGHT", right - 4, 0)
 end
 
 function UI:ViewTip()
@@ -1033,13 +1122,8 @@ function UI:OpenTip()
 	return PLS:DB().autoOpen and "Don't open on new loot" or "Open on new loot"
 end
 
-function UI:LayoutNote()
+function UI:LayoutFooter()
 	if not self.frame then return end
-	local hasNote = self.noteUntil and GetTime() < self.noteUntil
-		and self.noteText and self.noteText ~= ""
-	local n = self.visibleCount or PLS:RecordCount()
-	local items = (n == 0 and "") or (n == 1 and "1 item") or (n .. " items")
-	self.note:SetText(hasNote and self.noteText or items)
 
 	local showBar = true
 	if showBar then self.footer:Show() else self.footer:Hide() end
@@ -1058,25 +1142,6 @@ function UI:LayoutNote()
 	end
 end
 
-function UI:Note(text)
-	if not self.frame then return end
-	self.noteText = text or ""
-	self.noteUntil = GetTime() + 6
-	self:LayoutNote()
-
-	if not self.ticker then
-		self.ticker = CreateFrame("Frame")
-		self.ticker:SetScript("OnUpdate", function(s)
-			if not self.noteUntil or GetTime() > self.noteUntil then
-				self.noteUntil = nil
-				UI:LayoutNote()
-				s:Hide()
-			end
-		end)
-	end
-	self.ticker:Show()
-end
-
 function UI:Show()
 	self:Create()
 	self.prevVisible = nil
@@ -1093,6 +1158,90 @@ end
 
 function UI:Hide()
 	if self.frame then self.frame:Hide() end
+	self:HideLcList()
+end
+
+function UI:LcList()
+	if self.lcList then return self.lcList end
+	local f = CreateFrame("Frame", nil, UIParent)
+	f:SetFrameStrata("FULLSCREEN_DIALOG")
+	f:SetWidth(LC_W + 20)
+	f.bg = Solid(f, "BACKGROUND")
+	f.bg:SetAllPoints(f)
+	SetC(f.bg, PLS.P.head)
+	f.top = Solid(f, "ARTWORK")
+	f.top:SetHeight(1)
+	f.top:SetPoint("TOPLEFT", 0, 0)
+	f.top:SetPoint("TOPRIGHT", 0, 0)
+	f.top:SetVertexColor(PLS.P.gold[1], PLS.P.gold[2], PLS.P.gold[3], 0.55)
+	f:EnableMouse(true)
+	f:EnableMouseWheel(true)
+	f.names, f.offset, f.buttons = {}, 0, {}
+	for i = 1, LIST_ROWS do
+		local b = CreateFrame("Button", nil, f)
+		b:SetHeight(LIST_H)
+		b:SetPoint("TOPLEFT", 1, -(2 + (i - 1) * LIST_H))
+		b:SetPoint("TOPRIGHT", -1, -(2 + (i - 1) * LIST_H))
+		b.hl = Solid(b, "BACKGROUND")
+		b.hl:SetAllPoints(b)
+		SetC(b.hl, PLS.P.btnHov)
+		b.hl:Hide()
+		b.text = b:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+		b.text:SetPoint("LEFT", 5, 0)
+		b.text:SetPoint("RIGHT", -5, 0)
+		b.text:SetJustifyH("LEFT")
+		b.text:SetWordWrap(false)
+		b:SetScript("OnEnter", function(self) self.hl:Show() end)
+		b:SetScript("OnLeave", function(self) self.hl:Hide() end)
+		b:SetScript("OnClick", function(self)
+			if f.rec and self.name then f.rec.lcPick = self.name end
+			f:Hide()
+			UI:Refresh()
+		end)
+		f.buttons[i] = b
+	end
+	f:SetScript("OnMouseWheel", function(self, delta)
+		self.offset = math.max(0, math.min(#self.names - LIST_ROWS, self.offset - (delta or 0)))
+		UI:FillLcList()
+	end)
+	f:Hide()
+	self.lcList = f
+	return f
+end
+
+function UI:FillLcList()
+	local f = self.lcList
+	if not f then return end
+	for i, b in ipairs(f.buttons) do
+		local n = f.names[f.offset + i]
+		b.name = n
+		if n then
+			local r, g, bl = PLS:ClassColor(n)
+			b.text:SetText(n)
+			b.text:SetTextColor(r, g, bl)
+			b:Show()
+		else
+			b:Hide()
+		end
+	end
+	f:SetHeight(4 + math.min(#f.names, LIST_ROWS) * LIST_H)
+end
+
+function UI:ToggleLcList(anchor, rec)
+	local f = self:LcList()
+	if f:IsShown() and f.rec == rec then
+		f:Hide()
+		return
+	end
+	f.rec, f.names, f.offset = rec, PLS:LcNames(), 0
+	f:ClearAllPoints()
+	f:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", 0, -2)
+	self:FillLcList()
+	f:Show()
+end
+
+function UI:HideLcList()
+	if self.lcList then self.lcList:Hide() end
 end
 
 function UI:Toggle()
@@ -1201,7 +1350,7 @@ function PLS.UI:CreateHistory()
 
 	local sub = f:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
 	sub:SetPoint("LEFT", title, "RIGHT", 10, -1)
-	sub:SetText("History")
+	sub:SetText("Log")
 	sub:SetTextColor(PLS.P.muted[1], PLS.P.muted[2], PLS.P.muted[3])
 
 	local close = CreateFrame("Button", nil, f)
@@ -1357,8 +1506,8 @@ function PLS.UI:CreateHistory()
 	end
 
 	self.hshare = Square(mode, 0.45, 0.82, 0.55, function()
-		return PLS:DB().logShares and "Don't add /pls share [ITEM] to history"
-			or "Add /pls share [ITEM] to history"
+		return PLS:DB().logShares and "Don't add /pls share [ITEM] to log"
+			or "Add /pls share [ITEM] to log"
 	end, function()
 		PLS:DB().logShares = not PLS:DB().logShares
 	end)
@@ -1438,6 +1587,47 @@ function PLS.UI:HistoryRow(i)
 	return row
 end
 
+local function DelButton(parent, tip, onConfirm)
+	local del = CreateFrame("Button", nil, parent)
+	del.armed = 0
+	del:SetSize(14, 14)
+	del.bg = Solid(del, "BACKGROUND")
+	del.bg:SetAllPoints(del)
+	del.bg:SetVertexColor(0.098, 0.106, 0.125, 1)
+	del.label = del:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+	del.label:SetPoint("CENTER", 0, 0)
+	del.label:SetText("C")
+	del.label:SetTextColor(0.92, 0.45, 0.42)
+	function del:Disarm()
+		self.armed = 0
+		self.label:SetText("C")
+	end
+	del:SetScript("OnEnter", function(s)
+		s.bg:SetVertexColor(0.160, 0.172, 0.200, 1)
+		GameTooltip:SetOwner(s, "ANCHOR_TOPRIGHT")
+		GameTooltip:SetText(tip)
+		GameTooltip:Show()
+	end)
+	del:SetScript("OnLeave", function(s)
+		s.bg:SetVertexColor(0.098, 0.106, 0.125, 1)
+		GameTooltip:Hide()
+	end)
+	del:SetScript("OnClick", function(s)
+		if GetTime() < (s.armed or 0) then
+			s:Disarm()
+			onConfirm(s)
+			PLS.UI:RefreshHistory()
+			return
+		end
+		s.armed = GetTime() + 4
+		s.label:SetText("?")
+	end)
+	del:SetScript("OnUpdate", function(s)
+		if (s.armed or 0) > 0 and GetTime() >= s.armed then s:Disarm() end
+	end)
+	return del
+end
+
 local HEAD_H, GAP_H = 24, 10
 function PLS.UI:HistoryHead(i)
 	self.hheads = self.hheads or {}
@@ -1458,44 +1648,10 @@ function PLS.UI:HistoryHead(i)
 	h.line:SetHeight(1)
 	h.line:SetVertexColor(1, 1, 1, 0.10)
 
-	local del = CreateFrame("Button", nil, h)
-	del.armed = 0
-	del:SetSize(14, 14)
+	local del = DelButton(h, "Delete this drop", function(s)
+		if s.group then PLS:HistoryRemoveGroup(s.group) end
+	end)
 	del:SetPoint("LEFT", h.text, "RIGHT", 10, 0)
-	del.bg = Solid(del, "BACKGROUND")
-	del.bg:SetAllPoints(del)
-	del.bg:SetVertexColor(0.098, 0.106, 0.125, 1)
-	del.label = del:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-	del.label:SetPoint("CENTER", 0, 0)
-	del.label:SetText("X")
-	del.label:SetTextColor(0.92, 0.45, 0.42)
-	del:SetScript("OnEnter", function(s)
-		s.bg:SetVertexColor(0.160, 0.172, 0.200, 1)
-		GameTooltip:SetOwner(s, "ANCHOR_TOPRIGHT")
-		GameTooltip:SetText("Delete this drop")
-		GameTooltip:Show()
-	end)
-	del:SetScript("OnLeave", function(s)
-		s.bg:SetVertexColor(0.098, 0.106, 0.125, 1)
-		GameTooltip:Hide()
-	end)
-	del:SetScript("OnClick", function(s)
-		if GetTime() < (s.armed or 0) and s.group then
-			s.armed = 0
-			s.label:SetText("X")
-			PLS:HistoryRemoveGroup(s.group)
-			PLS.UI:RefreshHistory()
-			return
-		end
-		s.armed = GetTime() + 4
-		s.label:SetText("?")
-	end)
-	del:SetScript("OnUpdate", function(s)
-		if (s.armed or 0) > 0 and GetTime() >= s.armed then
-			s.armed = 0
-			s.label:SetText("X")
-		end
-	end)
 	h.del = del
 
 	self.hheads[i] = h
@@ -1519,6 +1675,10 @@ function PLS.UI:HistoryDay(i)
 	d.line:SetPoint("BOTTOMLEFT", HPAD, 0)
 	d.line:SetPoint("BOTTOMRIGHT", -HPAD, 0)
 	d.line:SetVertexColor(PLS.P.gold[1], PLS.P.gold[2], PLS.P.gold[3], 0.35)
+	d.del = DelButton(d, "Delete this day", function(s)
+		if s.day then PLS:HistoryRemoveDay(s.day) end
+	end)
+	d.del:SetPoint("LEFT", d.text, "RIGHT", 10, 0)
 	self.hdays[i] = d
 	return d
 end
@@ -1551,6 +1711,8 @@ function PLS.UI:RefreshHistory(scrollOnly)
 				d:ClearAllPoints()
 				d:SetPoint("TOPLEFT", 0, -y)
 				d.text:SetText(day)
+				if d.del.day ~= day then d.del:Disarm() end
+				d.del.day = day
 				d.__day = day
 				d:Show()
 			end
@@ -1565,8 +1727,7 @@ function PLS.UI:RefreshHistory(scrollOnly)
 		head:SetPoint("TOPLEFT", 0, -y)
 		head.text:SetText(gr.trash and gr.title or (gr.title .. ":"))
 		if head.del.group ~= gr and (head.del.g ~= gr.g or head.del.t ~= gr.t) then
-			head.del.armed = 0
-			head.del.label:SetText("X")
+			head.del:Disarm()
 		end
 		head.del.group, head.del.g, head.del.t = gr, gr.g, gr.t
 		head.when:SetText(gr.trash and "" or date("%H:%M", gr.t or 0))
@@ -1658,7 +1819,7 @@ function PLS.UI:RefreshHistory(scrollOnly)
 		self.hslider:SetValue(cur)
 	end
 	self.hcount:SetText(PLS:HistoryCountText())
-	self.hmode.label:SetText((PLS:DB().logMode == "all") and "All loot" or "Boss only")
+	self.hmode.label:SetText((PLS:DB().logMode == "all") and "Boss only" or "All loot")
 	if self.hshare then
 		if PLS:DB().logShares then self.hshare.mark:Show() else self.hshare.mark:Hide() end
 	end

@@ -4,7 +4,7 @@ local ADDON = ...
 PlootS = PlootS or {}
 local PLS = PlootS
 
-PLS.VERSION = "1.5.0"
+PLS.VERSION = "2.0.0"
 PLS.PREFIX  = "PLOOTSH"
 PLS.SEP     = "\001"
 PLS.TTL     = 2400
@@ -148,14 +148,8 @@ function PLS:StatusLines()
 	return out
 end
 
-function PLS:Note(text, open)
-	if not (self.UI and self.UI.Note) then return end
-	if open and self.UI.Show then self.UI:Show() end
-	self.UI:Note(text)
-end
-
-function PLS:Say(text)
-	self:Note(text, true)
+function PLS:Reveal()
+	if self.UI and self.UI.Show then self.UI:Show() end
 end
 
 local PM_M = 2147483647
@@ -370,6 +364,8 @@ end
 PLS.NEVER_SHOWN = { [34057] = true, [131010] = true, [133066] = true, [45038] = true,
 	[45857] = true, [45506] = true }
 
+PLS.LOG_ONLY = { [133066] = true, [45038] = true }
+
 function PLS:NeverShown(itemID)
 	if not itemID then return true end
 	if self.NEVER_SHOWN[itemID] then return true end
@@ -443,6 +439,7 @@ function PLS:CreateRecord(itemID, owner, boss, key, isTest)
 		annSet  = {},
 		infoPending = (link == nil) or nil,
 	}
+	self:StartClock(rec)
 	self:AddOwner(rec, owner or self:PlayerName())
 	self.records[key] = rec
 	self.order[#self.order + 1] = key
@@ -524,14 +521,6 @@ end
 function PLS:ClearTests()
 	self:DropCards(function(r) return r.test end)
 	self:Dirty()
-end
-
-function PLS:RecordCount()
-	local n = 0
-	for _, k in ipairs(self.order) do
-		if self.records[k] then n = n + 1 end
-	end
-	return n
 end
 
 local function VoteRoll(v, k)
@@ -630,8 +619,10 @@ end
 
 function PLS:Result(rec)
 	local winners = {}
+	local lw = rec.lc and rec.lc.winner
+	if lw then winners[1] = lw end
 	for _, v in ipairs(self:SortedVotes(rec)) do
-		if v.choice ~= "P" and #winners < #(rec.ownerList or {}) then
+		if v.choice ~= "P" and v.name ~= lw and #winners < #(rec.ownerList or {}) then
 			winners[#winners + 1] = v.name
 		end
 	end
@@ -757,8 +748,8 @@ function PLS:WinnerViewText(rec)
 	if not rec then return "" end
 	local me = self:PlayerName()
 	if not rec.closed then
-		local left = math.floor(math.max(0, (rec.expires or 0) - self.Now()) + 0.5)
-		local timer = "Timer remaining: " .. left .. "s"
+		local left = math.floor(self:TimeLeft(rec) + 0.5)
+		local timer = (rec.lc and rec.lc.open) and "LC" or ("Timer remaining: " .. left .. "s")
 		local mine = rec.votes and rec.votes[me]
 		local c = mine and self.BY_ID[mine.choice]
 		if c then return "Selected: " .. c.label .. ", " .. timer end
@@ -803,6 +794,7 @@ function PLS:AddVote(key, name, choiceID, roll, seed, how)
 	if not rec then return false end
 	if not self.BY_ID[choiceID] then return false end
 	if rec.closed and not how then return false end
+	if rec.lc and not how then return false end
 	if self:Mode() == "show" then return false end
 	if how == "repeat" and rec.votes[name] then
 		rec.votes[name].heard = GetTime()
@@ -847,9 +839,15 @@ end
 
 function PLS:VotesChanged(rec)
 	if rec.hist then
-		local top = self:TopVote(rec)
-		rec.hist.w = top and top.name or ""
-		rec.hist.c = top and top.choice or nil
+		local lw = rec.lc and rec.lc.winner
+		if lw then
+			rec.hist.w, rec.hist.c, rec.hist.lc = lw, nil, true
+		else
+			local top = self:TopVote(rec)
+			rec.hist.w = top and top.name or ""
+			rec.hist.c = top and top.choice or nil
+			rec.hist.lc = nil
+		end
 	end
 	self:Dirty()
 end
@@ -1071,6 +1069,13 @@ function PLS:SendSyncReply()
 				return "R" .. PLS.SEP .. key .. PLS.SEP .. math.max(0, math.floor(PLS:Now() - t))
 			end, nil, nil, heardCard)
 			self:BroadcastRecord(rec, nil, heardCard)
+			if (rec.round or 0) > 0 or rec.lc then
+				self:Enqueue(function()
+					local r = PLS.records[key]
+					if not r then return nil end
+					return PLS:LcMessage(r)
+				end)
+			end
 			self:Enqueue(function()
 				local r = PLS.records[key]
 				if not r then return nil end
@@ -1264,6 +1269,8 @@ function PLS:OnAddonMessage(prefix, msg, channel, sender)
 		if key and choice then
 			self:AddVote(key, sender, choice, roll, seed)
 		end
+	elseif cmd == "C" then
+		self:OnLcMessage(sender, rest)
 	elseif cmd == "D" then
 		local parts = { strsplit(self.SEP, rest or "") }
 		local rec = parts[1] and self.records[parts[1]]
@@ -1286,7 +1293,7 @@ function PLS:OnAddonMessage(prefix, msg, channel, sender)
 		local key, left, total, closed = strsplit(self.SEP, rest or "", 4)
 		local rec = key and self.records[key]
 		left, total = tonumber(left), tonumber(total)
-		if rec and left and total and not self:StaleFrom(sender, key) then
+		if rec and left and total and not self:StaleFrom(sender, key) and not self:OldRound(sender, key) then
 			local exp = self:Now() + left
 			if exp < rec.expires then
 				rec.expires = exp
@@ -1323,6 +1330,14 @@ end
 function PLS:StaleFrom(sender, key)
 	local h = self.repeats and self.repeats[tostring(sender) .. self.SEP .. tostring(key)]
 	return (h and h.stale and (GetTime() - h.at) <= 10) and true or false
+end
+
+function PLS:OldRound(sender, key)
+	local rec = key and self.records[key]
+	local round = rec and rec.round or 0
+	if round == 0 then return false end
+	local pr = self.peerRounds and self.peerRounds[tostring(sender) .. self.SEP .. tostring(key)] or 0
+	return pr < round
 end
 
 PLS.VPREFIX       = "PLOOTSV"
@@ -1428,7 +1443,7 @@ function PLS:ShowNewer()
 end
 
 function PLS:Vote(rec, choiceKey)
-	if not rec or rec.closed then return end
+	if not rec or rec.closed or rec.lc or self:Locked(rec) then return end
 	if self:Mode() == "show" then return end
 	local choice = self.BY_KEY[choiceKey]
 	if not choice then return end
@@ -1468,6 +1483,164 @@ function PLS:Vote(rec, choiceKey)
 	self:Dirty()
 end
 
+PLS.VOTE_LOCK = 3
+
+function PLS:StartClock(rec)
+	local lock = self.VOTE_LOCK or 0
+	rec.created = self:Now()
+	rec.lock = lock
+	rec.lockEnd = GetTime() + lock
+	rec.expires = rec.created + lock + (self:DB().timer or 90)
+end
+
+function PLS:Locked(rec)
+	if not rec or rec.closed or not rec.lockEnd then return false end
+	return GetTime() < rec.lockEnd and self:Now() <= rec.created + (rec.lock or 0)
+end
+
+function PLS:TimeLeft(rec)
+	local total = rec.total or ((rec.expires - rec.created) - (rec.lock or 0))
+	return math.max(0, math.min(total, rec.expires - self:Now())), total
+end
+
+PLS.LC_EXTRA = 5
+
+function PLS:LcHolder()
+	if self:EffectiveMode() ~= "roll" then return nil end
+	if not self:InGroup() then return self:PlayerName() end
+	if self:LeaderHasAddon() then return self:LeaderName() end
+	local am = self:AssistMode()
+	return am and am.from or nil
+end
+
+function PLS:CanLC()
+	local h = self:LcHolder()
+	return h ~= nil and h == self:PlayerName()
+end
+
+function PLS:LcNames()
+	local list, seen = {}, {}
+	local function add(n)
+		if n and n ~= "" and n ~= UNKNOWN and not seen[n] then
+			seen[n] = true
+			list[#list + 1] = n
+		end
+	end
+	local n = GetNumRaidMembers() or 0
+	if n > 0 then
+		for i = 1, n do add((GetRaidRosterInfo(i))) end
+	else
+		add(self:PlayerName())
+		for i = 1, (GetNumPartyMembers() or 0) do add(UnitName("party" .. i)) end
+	end
+	table.sort(list)
+	return list
+end
+
+function PLS:LcMessage(rec)
+	local state, arg
+	if rec.lc and rec.lc.winner then
+		state, arg = "w", rec.lc.winner
+	elseif rec.lc and rec.lc.open then
+		state, arg = "o", tostring(math.floor((rec.lcLeft or 0) + 0.5))
+	else
+		local _, total = self:TimeLeft(rec)
+		local left = rec.closed and 0 or math.max(0, rec.expires - self:Now())
+		state, arg = "r", math.floor(left + 0.5) .. self.SEP .. math.floor(total + 0.5)
+	end
+	return "C" .. self.SEP .. rec.key .. self.SEP .. (rec.round or 0) .. self.SEP .. state .. self.SEP .. arg
+end
+
+function PLS:SendLc(rec)
+	if self:InGroup() then self:Enqueue(self:LcMessage(rec)) end
+end
+
+function PLS:LcHold(rec, left)
+	rec.lc = { open = true }
+	rec.lcLeft = math.max(0, left or 0)
+	rec.lcPick = nil
+	if rec.lcLeft > 0 then
+		rec.closed = false
+		rec.expires = self:Now() + rec.lcLeft
+	end
+	self:Dirty()
+end
+
+function PLS:LcGive(rec, name)
+	rec.lc = { winner = name }
+	rec.lcPick = nil
+	rec.closed = true
+	self:VotesChanged(rec)
+end
+
+function PLS:LcResume(rec, left, total)
+	rec.lc, rec.lcLeft, rec.lcPick, rec.lcTotal = nil, nil, nil, nil
+	left = math.max(0, left or 0)
+	if left > 0 then
+		rec.closed = false
+		rec.expires = self:Now() + left
+		rec.total = (total and total > 0) and total or nil
+	else
+		rec.closed = true
+	end
+	self:VotesChanged(rec)
+end
+
+function PLS:LcPress(rec)
+	if not rec or not self:CanLC() then return end
+	rec.round = (rec.round or 0) + 1
+	if not rec.lc then
+		local _, total = self:TimeLeft(rec)
+		self:LcHold(rec, rec.closed and 0 or math.max(0, (rec.expires or 0) - self:Now()))
+		rec.lcTotal = total
+	else
+		local left = rec.lcLeft or 0
+		if left > 0 then left = left + self.LC_EXTRA end
+		self:LcResume(rec, left, rec.lcTotal and (rec.lcTotal + self.LC_EXTRA) or nil)
+	end
+	self:SendLc(rec)
+	self:Dirty()
+end
+
+function PLS:LcConfirm(rec, name)
+	if not rec or not name or not self:CanLC() then return end
+	if not (rec.lc and rec.lc.open) then return end
+	rec.round = (rec.round or 0) + 1
+	self:LcGive(rec, name)
+	self:SendLc(rec)
+	if self:DB().announce and self:ChatChannel() then
+		self:QueueChat(name .. " gets " .. (rec.link or rec.name or "?") .. " (LC)")
+	end
+end
+
+function PLS:OnLcMessage(sender, rest)
+	local key, round, state, arg, arg2 = strsplit(self.SEP, rest or "", 5)
+	round = tonumber(round)
+	if not key or not round or round < 0 then return end
+	round = math.floor(round)
+	self.peerRounds = self.peerRounds or {}
+	local pk = sender .. self.SEP .. key
+	if round > (self.peerRounds[pk] or 0) then self.peerRounds[pk] = round end
+	local rec = self.records[key]
+	if not rec then return end
+	local fromHolder = (sender == self:LcHolder())
+	local syncing = self.syncingUntil and GetTime() < self.syncingUntil
+	if not fromHolder and not syncing then return end
+	if round <= (rec.round or 0) then return end
+	rec.round = round
+	if state == "o" then
+		self:LcHold(rec, tonumber(arg) or 0)
+	elseif state == "w" then
+		local rn = arg and self:RosterName(arg)
+		if rn then self:LcGive(rec, rn) end
+	elseif state == "r" then
+		local left = tonumber(arg) or 0
+		self:LcResume(rec, left, tonumber(arg2))
+		if left > 0 and fromHolder and not syncing and self.UI then self.UI:Show() end
+	end
+	self:Dirty()
+end
+
 function PLS:DropFinished(itemID)
 	local r = itemID and self:FindRecord(itemID, false)
 	if r and (r.closed or self:Now() >= (r.expires or 0)) then
@@ -1480,11 +1653,8 @@ end
 
 function PLS:Share(itemID, boss, isTest)
 	if isTest and not self:TestAllowedFrom(nil) then
-		self:Say("The raid leader " .. tostring(self:LeaderName()) .. " runs PlootS - only the leader can test")
+		self:Reveal()
 		return nil
-	end
-	if not self:InGroup() then
-		self:Say("Not in a group - showing locally.")
 	end
 	if not isTest then self:DropFinished(tonumber(itemID)) end
 	self.sharing = (not isTest) or nil
@@ -1494,8 +1664,7 @@ function PLS:Share(itemID, boss, isTest)
 	if rec then
 		if not isTest and self:InGroup() then self:Enqueue("F" .. self.SEP .. rec.key) end
 		self:BroadcastRecord(rec)
-		if self.UI then self.UI:Show() end
-		self:Say("Shared " .. ShortName(rec.name, 26))
+		self:Reveal()
 	end
 	return rec
 end
@@ -1541,13 +1710,12 @@ function PLS:SetMinQuality(q)
 	q = math.floor(q)
 	if q < 0 or q > 5 then return false end
 	if self:LeaderDecides() then
-		self:Say("The raid leader " .. tostring(self:LeaderName()) .. " sets the minimum quality: "
-			.. (self.QUALITY_NAMES[self:MinQuality() + 1] or "?"))
+		self:Reveal()
 		return true
 	end
 	self:DB().minQuality = q
 	if self:IsLeader() then self:BroadcastQuality() end
-	self:Say("Minimum quality: " .. (self.QUALITY_NAMES[q + 1] or tostring(q)))
+	self:Reveal()
 	if self.UI and self.UI.RefreshQuality then self.UI:RefreshQuality() end
 	self:Dirty()
 	return true
@@ -1609,9 +1777,7 @@ function PLS:TakeAssistMode(m, from, age)
 	local newer = not cur or setAt > cur.setAt
 		or (setAt == cur.setAt and from < cur.from)
 	if not newer then return end
-	local was = self:Mode()
 	self.assistMode = { mode = m, from = from, setAt = setAt }
-	if self:Mode() ~= was then self:Note(m == "roll" and "Roll Loot" or "Only Show Loot") end
 	self:Dirty()
 end
 
@@ -1661,7 +1827,6 @@ function PLS:SetMode(m, remote)
 	if remote then
 		if self:DB().mode == m then return true end
 		self:DB().mode = m
-		self:Note(m == "roll" and "Roll Loot" or "Only Show Loot")
 		self:Dirty()
 		return true
 	end
@@ -1679,7 +1844,6 @@ function PLS:SetMode(m, remote)
 		if self:Mode() == m then return true end
 		self:DB().ownMode = m
 	end
-	self:Note(m == "roll" and "Roll Loot enabled" or "Only Show Loot enabled")
 	self:Dirty()
 	return true
 end
@@ -1869,6 +2033,15 @@ local function pumpAnnounce(gen)
 	PLS:After(wait, function() pumpAnnounce(gen) end)
 end
 
+function PLS:QueueChat(line)
+	if not line or line == "" then return end
+	announceQueue[#announceQueue + 1] = line
+	if not announceBusy then
+		announceBusy = true
+		pumpAnnounce(announceGen)
+	end
+end
+
 function PLS:AnnounceText(rec, names)
 	if not rec then return nil end
 	names = names or rec.ownerList or { rec.owner or "?" }
@@ -1909,10 +2082,7 @@ function PLS:AnnounceRecord(rec, how)
 		end
 	end
 	if #names == 0 then return false end
-	if not self:ChatChannel() then
-		self:Note("Not in a group")
-		return false
-	end
+	if not self:ChatChannel() then return false end
 	local _, lines = self:AnnounceText(rec, names)
 	if not lines then return false end
 	for _, n in ipairs(names) do rec.annSet[n] = true end
@@ -2440,6 +2610,9 @@ driver:SetScript("OnUpdate", function()
 		local srv = PLS.Now()
 		for _, k in ipairs(PLS.order) do
 			local rec = PLS.records[k]
+			if rec and rec.lc and rec.lc.open and not rec.closed then
+				rec.expires = srv + (rec.lcLeft or 0)
+			end
 			if rec and not rec.closed and srv >= rec.expires then
 				rec.closed = true
 				PLS:Dirty()
@@ -2491,13 +2664,13 @@ function PLS:Slash(text)
 		if self.UI then self.UI:Toggle() end
 	elseif cmd == "test" then
 		if not self:TestAllowedFrom(nil) then
-			self:Say("The raid leader " .. tostring(self:LeaderName()) .. " runs PlootS - only the leader can test")
+			self:Reveal()
 			return
 		end
 		if arg:lower() == "clear" then
 			self:ClearTests()
 			self:Enqueue("X")
-			self:Say("Test cards cleared.")
+			self:Reveal()
 			return
 		end
 		local ids = self:ItemArgs(arg)
@@ -2511,86 +2684,55 @@ function PLS:Slash(text)
 		self.order = {}
 		self:DropAnnounceQueue()
 		self:Dirty()
-		self:Say("Cleared.")
+		self:Reveal()
 	elseif cmd == "share" then
 		local ids = self:ItemArgs(arg)
-		if #ids == 0 then
-			self:Say("/pls share <item>, or an item on the cursor or under the mouse")
-		end
+		if #ids == 0 then self:Reveal() end
 		for _, id in ipairs(ids) do self:Share(id, GetRealZoneText() or "", false) end
 	elseif cmd == "quality" or cmd == "q" then
-		if arg and arg ~= "" then
-			if not self:SetMinQuality(tonumber(arg)) then
-				self:Say("Use /pls quality 0-5 (1 = white, 4 = epic)")
-			end
-		else
-			self:Say("Minimum quality: "
-				.. (self.QUALITY_NAMES[self:MinQuality() + 1] or "?"))
-		end
+		if not (arg and arg ~= "" and self:SetMinQuality(tonumber(arg))) then self:Reveal() end
 	elseif cmd == "announce" then
 		local flag = (arg or ""):lower()
 		local manual = (flag == "" or flag == "once")
 		if not manual and not self:CanAnnounce() then
-			self:Say("The raid leader " .. tostring(self:LeaderName())
-				.. " runs PlootS and decides about auto-announce - /pls announce posts the board by hand")
+			self:Reveal()
 			return
 		end
 		if flag == "on" or flag == "off" then
 			self:SetAnnounce(flag == "on")
-			local extra = ""
-			if flag == "on" and not self:IsAnnouncer() then
-				extra = " (" .. tostring(self:CurrentAnnouncer() or "someone else") .. " announces first)"
-			end
-			self:Say("Auto-announce " .. flag .. extra)
+			self:Reveal()
 			return
 		end
 		if flag ~= "" and flag ~= "once" then
-			self:Say("Auto-announce is " .. (self:DB().announce and "on" or "off")
-				.. " - /pls announce on|off")
+			self:Reveal()
 			return
 		end
-		local live = {}
-		for _, k in ipairs(self.order) do
-			local rec = self.records[k]
-			if rec then live[#live + 1] = rec end
-		end
-		if #live == 0 then
-			self:Say("Nothing to announce")
-		elseif not self:ChatChannel() then
-			self:Say("Not in a group")
-		else
-			local posted = 0
-			for _, rec in ipairs(live) do
-				if self:AnnounceRecord(rec) then posted = posted + 1 end
-			end
-			local skipped = #live - posted
-			if posted == 0 then
-				self:Say("Nothing new to announce - " .. skipped .. " item(s) already announced")
-			elseif skipped > 0 then
-				self:Say("Announcing " .. posted .. " item(s), " .. skipped .. " already announced")
-			else
-				self:Say("Announcing " .. posted .. " item(s)")
+		if self:ChatChannel() then
+			for _, k in ipairs(self.order) do
+				local rec = self.records[k]
+				if rec then self:AnnounceRecord(rec) end
 			end
 		end
+		self:Reveal()
 	elseif cmd == "log" or cmd == "history" then
 		local which = (arg or ""):lower()
 		if which == "all" or which == "boss" then
 			self:DB().logMode = which
-			self:Say("Loot log keeps " .. (which == "all" and "every drop" or "boss kills only"))
+			self:Reveal()
 			if self.UI and self.UI.hframe then self.UI:RefreshHistory() end
 		elseif self.UI and self.UI.ToggleHistory then
 			self.UI:ToggleHistory()
 		end
 	elseif cmd == "reset" then
-		local n = self:HistoryReset() or 0
-		self:Say("Loot log cleared (" .. n .. " entries)")
+		self:HistoryReset()
+		self:Reveal()
 	elseif cmd == "status" then
 		if self.UI then
 			if self.UI.ShowStatus then self.UI:ShowStatus() else self.UI:Show() end
 		end
 	elseif cmd == "sync" then
 		self:RequestSync()
-		self:Say("Sync requested.")
+		self:Reveal()
 	else
 		self:Help()
 	end
@@ -2604,9 +2746,9 @@ PLS.HELP = {
 	"/pls share <item> ... - real card",
 	"/pls announce on|off",
 	"/pls quality 0-5",
-	"/pls log - history",
+	"/pls log - loot log",
 	"/pls log boss|all",
-	"/pls reset - empty history",
+	"/pls reset - empty log",
 	"/pls status",
 	"/pls sync",
 }
@@ -2755,15 +2897,20 @@ function PLS:HistoryCount()
 	return #self:History()
 end
 
+local LINK_QUALITY = { ["9d9d9d"] = 0, ["ffffff"] = 1, ["1eff00"] = 2, ["0070dd"] = 3, ["a335ee"] = 4, ["ff8000"] = 5 }
+
 function PLS:RolledEntry(itemID, winner, link)
 	itemID = tonumber(itemID)
-	if self:NeverShown(itemID) then return nil end
+	if self:NeverShown(itemID) and not self.LOG_ONLY[itemID] then return nil end
 	local name, _, quality, icon = self:ItemInfo(itemID)
 	if not GetItemInfo(itemID) then
 		quality = nil
 		if link then name = link:match("%[([^%]]*)%]") or name end
 	end
 	if quality and quality < self:MinQuality() then return nil end
+	if not quality and link then
+		quality = LINK_QUALITY[(link:match("|c%x%x(%x%x%x%x%x%x)") or ""):lower()]
+	end
 	return {
 		t = self:Now(),
 		z = GetRealZoneText and (GetRealZoneText() or "") or "",
@@ -2882,6 +3029,7 @@ end
 
 function PLS:HistoryLabel(e)
 	if not e or e.tr or e.rl then return nil end
+	if e.lc then return "LC" end
 	if not e.w or e.w == "" then return "Pass" end
 	local c = e.c and self.BY_ID[e.c]
 	return c and c.label or nil
@@ -2889,22 +3037,26 @@ end
 
 function PLS:HistoryCountText(showTrash)
 	if showTrash == nil then showTrash = (self:DB().logMode == "all") end
-	local n, trash = 0, 0
+	local n, trash, leggy = 0, 0, 0
 	local by = { BIS = 0, Upgrade = 0, OS = 0, Pass = 0 }
 	for _, gr in ipairs(self:HistoryGroups(showTrash)) do
 		if gr.trash then
 			n = n + #gr.lines
 			trash = trash + #gr.lines
+			for _, l in ipairs(gr.lines) do
+				if l.e.q == 5 then leggy = leggy + l.count end
+			end
 		else
 			for _, e in ipairs(gr.items) do
 				n = n + 1
 				local l = self:HistoryLabel(e)
 				if l and by[l] then by[l] = by[l] + 1 end
+				if e.q == 5 then leggy = leggy + 1 end
 			end
 		end
 	end
 	local s = (n == 1 and "1 entry" or (n .. " entries")) .. " (" .. by.BIS .. " BIS, " .. by.Upgrade
-		.. " Upgrade, " .. by.OS .. " OS, " .. by.Pass .. " Pass"
+		.. " Upgrade, " .. by.OS .. " OS, " .. by.Pass .. " Pass, " .. leggy .. " Leggy"
 	if showTrash then s = s .. ", " .. trash .. " Trashloot" end
 	return s .. ")"
 end
@@ -2920,6 +3072,29 @@ function PLS:HistoryRemoveGroup(group)
 	end
 	db.history = kept
 	self:Dirty()
+end
+
+function PLS:HistoryRemoveDay(day)
+	if not day then return 0 end
+	local gone, n, last = {}, 0, nil
+	for _, gr in ipairs(self:HistoryGroups(true)) do
+		local d = gr.trash and last or date("%d.%m.%Y", gr.t or 0)
+		last = d
+		if d == day then
+			for _, e in ipairs(gr.items) do
+				gone[e] = true
+				n = n + 1
+			end
+		end
+	end
+	if n == 0 then return 0 end
+	local kept = {}
+	for _, e in ipairs(self:History()) do
+		if not gone[e] then kept[#kept + 1] = e end
+	end
+	self:DB().history = kept
+	self:Dirty()
+	return n
 end
 
 function PLS:HistoryList()
