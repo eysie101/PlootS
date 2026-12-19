@@ -212,6 +212,8 @@ function PLS:OnLootMessage(msg)
 	if self:CheckRollLine(msg) then return end
 	local owner, id = self:ParseLootLine(msg)
 	if not owner then return end
+	local xtra = self.LootLineTiming and self:LootLineTiming()
+	if self.TakeBonusPending and self:TakeBonusPending(id, owner) then xtra = true end
 	if self:WasRolled(id) then return end
 
 	local _, _, quality, _, _, class = GetItemInfo(id)
@@ -220,7 +222,10 @@ function PLS:OnLootMessage(msg)
 
 	local seen = self:HasRecent(id, owner, 20)
 	if seen then
-		if type(seen) == "table" then seen.ageUnknown = nil end
+		if type(seen) == "table" then
+			seen.ageUnknown = nil
+			if xtra then self:MarkXtra(seen, owner) end
+		end
 		return
 	end
 
@@ -228,6 +233,7 @@ function PLS:OnLootMessage(msg)
 	local boss = self.bossGuess or self.lastDead or GetRealZoneText() or ""
 	local rec = self:CreateRecord(id, owner, boss, self:NewKey(id), false)
 	if not rec then return end
+	if xtra then self:MarkXtra(rec, owner) end
 
 	if rec.infoPending and not rec.link then
 		local link = msg:match("(|c%x+|Hitem:%d+[^|]*|h%[[^%]]*%]|h|r)")

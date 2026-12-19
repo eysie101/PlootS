@@ -4,7 +4,7 @@ local ADDON = ...
 PlootS = PlootS or {}
 local PLS = PlootS
 
-PLS.VERSION = "1.4.0"
+PLS.VERSION = "1.5.0"
 PLS.PREFIX  = "PLOOTSH"
 PLS.SEP     = "\001"
 PLS.TTL     = 2400
@@ -1874,18 +1874,27 @@ function PLS:AnnounceText(rec, names)
 	names = names or rec.ownerList or { rec.owner or "?" }
 	local link = rec.link or ("[" .. tostring(rec.name or "?") .. "]")
 	local tail = " dropped " .. link
-	local lines, cur = {}, ""
-	for _, n in ipairs(names) do
-		local nxt = (cur == "") and n or (cur .. ", " .. n)
-		if #nxt + #tail > 250 and cur ~= "" then
-			lines[#lines + 1] = cur .. tail
-			cur = n
-		else
-			cur = nxt
+	local lines = {}
+	local function Group(list, t)
+		local cur = ""
+		for _, n in ipairs(list) do
+			local nxt = (cur == "") and n or (cur .. ", " .. n)
+			if #nxt + #t > 250 and cur ~= "" then
+				lines[#lines + 1] = cur .. t
+				cur = n
+			else
+				cur = nxt
+			end
 		end
+		if cur ~= "" then lines[#lines + 1] = cur .. t end
 	end
-	if cur == "" then cur = "?" end
-	lines[#lines + 1] = cur .. tail
+	local plain, extra = {}, {}
+	for _, n in ipairs(names) do
+		if rec.xtra and rec.xtra[n] then extra[#extra + 1] = n else plain[#plain + 1] = n end
+	end
+	Group(plain, tail)
+	Group(extra, tail .. " (xtra)")
+	if #lines == 0 then lines[1] = "?" .. tail end
 	return lines[1], lines
 end
 
@@ -1957,6 +1966,8 @@ ev:RegisterEvent("PLAYER_ENTERING_WORLD")
 ev:RegisterEvent("PLAYER_REGEN_ENABLED")
 ev:RegisterEvent("PLAYER_REGEN_DISABLED")
 ev:RegisterEvent("START_LOOT_ROLL")
+ev:RegisterEvent("SPELL_CONFIRMATION_PROMPT")
+ev:RegisterEvent("BONUS_ROLL_RESULT")
 ev:RegisterEvent("PARTY_MEMBERS_CHANGED")
 ev:RegisterEvent("RAID_ROSTER_UPDATE")
 ev:RegisterEvent("GROUP_ROSTER_UPDATE")
@@ -1979,6 +1990,10 @@ function PLS:MarkKill(name, guid, rank, late)
 		self.lastKill = now
 	end
 	self.combatSinceKill = false
+	if self.batchKill ~= self.lastKill and self.lineRunEnd
+		and (GetTime() - self.lineRunEnd) <= (self.KILL_LATE or 5) then
+		self.batchKill, self.batchAt = self.lastKill, self.lineRunStart
+	end
 	self:GuessBoss(name, guid, rank or 1)
 	local open
 	for _, k in ipairs(self.order) do
@@ -1990,6 +2005,50 @@ function PLS:MarkKill(name, guid, rank, late)
 		end
 	end
 	if open then self:OpenByItself() end
+end
+
+PLS.XTRA_AFTER  = 0.5
+PLS.XTRA_WINDOW = 185
+PLS.LINE_GAP    = 0.5
+
+function PLS:LootLineTiming()
+	local t = GetTime()
+	if not (self.lineRunEnd and (t - self.lineRunEnd) <= self.LINE_GAP) then self.lineRunStart = t end
+	self.lineRunEnd = t
+	if not self.lastKill or self.combatSinceKill then return false end
+	if self.batchKill ~= self.lastKill then
+		self.batchKill, self.batchAt = self.lastKill, self.lineRunStart
+	end
+	local d = t - (self.batchAt or t)
+	return d > self.XTRA_AFTER and d <= self.XTRA_WINDOW
+end
+
+function PLS:MarkXtra(rec, owner)
+	if not rec or not owner then return end
+	rec.xtra = rec.xtra or {}
+	rec.xtra[owner] = true
+end
+
+function PLS:EV_BONUS_ROLL_RESULT(kind, link)
+	if kind ~= "item" or type(link) ~= "string" then return end
+	local id = tonumber(link:match("item:(%d+)"))
+	if not id then return end
+	local me = self:PlayerName()
+	for _, k in ipairs(self.order) do
+		local r = self.records[k]
+		if r and r.itemID == id and r.owners and r.owners[me] and (self:Now() - (r.created or 0)) <= 10 then
+			self:MarkXtra(r, me)
+			return
+		end
+	end
+	self.bonusPending = { id = id, at = GetTime() }
+end
+
+function PLS:TakeBonusPending(id, owner)
+	local p = self.bonusPending
+	if not p or p.id ~= id or owner ~= self:PlayerName() or (GetTime() - p.at) > 10 then return false end
+	self.bonusPending = nil
+	return true
 end
 
 function PLS:OpenByItself()
@@ -2217,6 +2276,40 @@ function PLS:PeerKill(name)
 	end
 	self.pendingEnc, self.pendingEncAt = nil, nil
 	self:MarkKill(name, nil, self.encNames[name] and 2 or 1)
+end
+
+PLS.PROMPT_BOSS = {
+	["Cache of Living Stone"] = "Kologarn",
+	["Cache of Winter"] = "Hodir", ["Rare Cache of Winter"] = "Hodir",
+	["Cache of Storms"] = "Thorim", ["Rare Cache of Storms"] = "Thorim",
+	["Freya's Gift"] = "Freya",
+	["Cache of Innovation"] = "Mimiron",
+	["Gift of the Observer"] = "Algalon the Observer",
+	["Steelbreaker"] = "The Iron Council", ["Runemaster Molgeim"] = "The Iron Council",
+	["Stormcaller Brundir"] = "The Iron Council",
+	["Four Horsemen Chest"] = "Four Horsemen",
+	["Alexstrasza's Gift"] = "Malygos",
+	["Champions' Cache"] = "Faction Champions",
+	["Gormok the Impaler"] = "Northrend Beasts", ["Acidmaw"] = "Northrend Beasts",
+	["Dreadscale"] = "Northrend Beasts", ["Icehowl"] = "Northrend Beasts",
+	["Fjola Lightbane"] = "Val'kyr Twins", ["Eydis Darkbane"] = "Val'kyr Twins",
+	["Gunship Armory"] = "Icecrown Gunship Battle",
+	["Deathbringer's Cache"] = "Deathbringer Saurfang",
+	["Prince Valanar"] = "Blood Prince Council", ["Prince Keleseth"] = "Blood Prince Council",
+	["Prince Taldaram"] = "Blood Prince Council",
+	["Cache of the Dreamwalker"] = "Valithria Dreamwalker",
+}
+function PLS:EV_SPELL_CONFIRMATION_PROMPT(key, ctype, text)
+	if ctype ~= (_G.CONFIRMATION_PROMPT_BONUS_ROLL or 1) then return end
+	if type(text) ~= "string" or text == "" then return end
+	if not self.encNames then
+		self.encNames = {}
+		for _, n in pairs(self.ENCOUNTERS or {}) do self.encNames[n] = true end
+	end
+	local name = self.PROMPT_BOSS[text] or text
+	if not (self.lastKill and (self:Now() - self.lastKill) < 15) then self.bossRank = 0 end
+	self.pendingEnc, self.pendingEncAt = nil, nil
+	self:MarkKill(name, nil, (self.PROMPT_BOSS[text] or self.encNames[name]) and 2 or 1)
 end
 
 function PLS:EV_START_LOOT_ROLL(rollID)
