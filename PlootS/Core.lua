@@ -4,7 +4,7 @@ local ADDON = ...
 PlootS = PlootS or {}
 local PLS = PlootS
 
-PLS.VERSION = "2.0.1"
+PLS.VERSION = "2.0.2"
 PLS.PREFIX  = "PLOOTSH"
 PLS.SEP     = "\001"
 PLS.TTL     = 2400
@@ -2185,9 +2185,9 @@ function PLS:MarkKill(name, guid, rank, late)
 	if open then self:OpenByItself() end
 end
 
-PLS.XTRA_AFTER  = 0.5
+PLS.XTRA_AFTER  = 0.75
 PLS.XTRA_WINDOW = 185
-PLS.LINE_GAP    = 0.5
+PLS.LINE_GAP    = 1.0
 
 function PLS:LootLineTiming()
 	local t = GetTime()
@@ -3063,9 +3063,9 @@ function PLS:HistoryCountText(showTrash)
 			end
 		end
 	end
-	local s = (n == 1 and "1 entry" or (n .. " entries")) .. " (" .. by.BIS .. " BIS, " .. by.Upgrade
+	local s = n .. " (" .. by.BIS .. " BIS, " .. by.Upgrade
 		.. " Upgrade, " .. by.OS .. " OS, " .. by.Pass .. " Pass, " .. leggy .. " Leggy"
-	if showTrash then s = s .. ", " .. trash .. " Trashloot" end
+	if showTrash then s = s .. ", " .. trash .. " Trash" end
 	return s .. ")"
 end
 

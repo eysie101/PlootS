@@ -136,6 +136,22 @@ function UI:MakeRow()
 	row.name:SetJustifyH("LEFT")
 	row.name:SetWordWrap(false)
 
+	local xt = CreateFrame("Frame", nil, row)
+	xt:SetHeight(13)
+	xt.bg = Solid(xt, "BACKGROUND")
+	xt.bg:SetAllPoints(xt)
+	SetC(xt.bg, PLS.P.btn)
+	xt.top = Solid(xt, "ARTWORK")
+	xt.top:SetHeight(1)
+	xt.top:SetPoint("TOPLEFT", 0, 0)
+	xt.top:SetPoint("TOPRIGHT", 0, 0)
+	xt.top:SetVertexColor(PLS.P.gold[1], PLS.P.gold[2], PLS.P.gold[3], 0.55)
+	xt.label = xt:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+	xt.label:SetPoint("CENTER", 0, 0)
+	xt.label:SetTextColor(PLS.P.gold[1], PLS.P.gold[2], PLS.P.gold[3])
+	xt:Hide()
+	row.xtraTag = xt
+
 	row.byLabel = row:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
 	row.byLabel:SetPoint("TOPLEFT", PAD + 40, -24)
 	row.byLabel:SetText("looted by")
@@ -357,7 +373,8 @@ function UI:UpdateRow(row, rec)
 	local nameX = PAD + 40 + labelW + 3
 	local lc = (not showOnly) and PLS:CanLC()
 	local rightX = lc and ((W - 2) - LC_X - LC_W - 6) or ((W - 2) - PAD)
-	row.name:SetWidth(rightX - (PAD + 40) - (lc and 0 or 66))
+	local nameRoom = rightX - (PAD + 40) - (lc and 0 or 66)
+	row.name:SetWidth(nameRoom)
 	local nameW = math.max(60, rightX - nameX)
 	row.byName:ClearAllPoints()
 	row.byName:SetPoint("TOPLEFT", row.byLabel, "TOPRIGHT", 3, 0)
@@ -384,8 +401,22 @@ function UI:UpdateRow(row, rec)
 	row.icon.rec = rec
 	row.icon:EnableMouse(true)
 
-	row.name:SetText(PLS.ShortName(rec.name, 44))
+	local itemText = PLS.ShortName(rec.name, 44)
+	row.name:SetText(itemText)
 	row.name:SetTextColor(r, g, b)
+
+	local xt = row.xtraTag
+	if rec.xtra and next(rec.xtra) then
+		xt.label:SetText("xtra")
+		row.name:SetWidth(nameRoom - 40)
+		local nameW = math.min(TextWidth(row.name, itemText), nameRoom - 40)
+		xt:SetWidth(32)
+		xt:ClearAllPoints()
+		xt:SetPoint("LEFT", row, "TOPLEFT", PAD + 40 + nameW + 8, -15)
+		xt:Show()
+	else
+		xt:Hide()
+	end
 
 	local cr, cg, cb = PLS:ClassColor(rec.owner)
 	if many then
@@ -1274,8 +1305,9 @@ function PLS.UI:HW()
 	return self.hw or HW
 end
 
+local HMODE_W = 64
 local function CountWidth(w)
-	return w - 2 - 10 - (4 + HGRIP + 88 + 4 + 18 + 4 + 18) - 6
+	return w - 2 - 10 - (4 + HGRIP + HMODE_W + 4 + 18 + 4 + 18) - 6
 end
 
 function PLS.UI:HistoryShown()
@@ -1465,7 +1497,7 @@ function PLS.UI:CreateHistory()
 	count:SetTextColor(PLS.P.muted[1], PLS.P.muted[2], PLS.P.muted[3])
 
 	local mode = CreateFrame("Button", nil, f)
-	mode:SetSize(88, 18)
+	mode:SetSize(HMODE_W, 18)
 	mode:SetPoint("RIGHT", footer, "RIGHT", -(4 + HGRIP), 0)
 	mode.bg = Solid(mode, "BACKGROUND")
 	mode.bg:SetAllPoints(mode)

@@ -80,7 +80,7 @@ A finished trade ticks its item off. With nothing left to act on, the panel clos
 
 `/pls log` or **Log** opens the loot log. It lists each drop with its looter and result, grouped by date and boss.
 
-The bottom line counts the entries: `12 entries (4 BIS, 3 Upgrade, 1 OS, 4 Pass, 1 Leggy)`. `Leggy` counts the legendary items. A legendary item is one entry and counts in its answer too: an Embersoul won with **BIS** adds 1 to `BIS` and 1 to `Leggy`. Fragment of Val'anyr and Fragment of the Broken Time appear in the log only.
+The bottom line counts the entries: `12 (4 BIS, 3 Upgrade, 1 OS, 4 Pass, 1 Leggy)`. `Leggy` counts the legendary items. A legendary item is one entry and counts in its answer too: an Embersoul won with **BIS** adds 1 to `BIS` and 1 to `Leggy`. Fragment of Val'anyr and Fragment of the Broken Time appear in the log only.
 
 ## Install
 
