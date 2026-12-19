@@ -308,6 +308,17 @@ local function NameListText(names, width)
 	return out, #names
 end
 
+local function OneLineCount(names, width)
+	local budget = math.max(1, width / 5.5) - 5
+	local len, shown = 0, 0
+	for i, n in ipairs(names) do
+		local nxt = len + #n + (i > 1 and 2 or 0)
+		if nxt > budget and shown > 0 then break end
+		len, shown = nxt, i
+	end
+	return shown
+end
+
 local function ColoredNames(names, shown)
 	local parts = {}
 	for i = 1, shown do
@@ -416,11 +427,12 @@ function UI:UpdateRow(row, rec)
 	local slot = 0
 	row.more:Hide()
 	for _, l in ipairs(vlines) do
-		if l.kind == "more" then
+		if l.kind == "rest" then
 			row.more:ClearAllPoints()
-			row.more:SetPoint("TOPLEFT", PAD, y)
+			row.more:SetPoint("TOPLEFT", PAD + 12, y)
 			row.more:SetPoint("TOPRIGHT", -PAD, y)
-			row.more:SetText("+" .. l.n .. " more")
+			row.more:SetText(ColoredNames(l.names, OneLineCount(l.names, (W - 2) - 2 * PAD - 12)))
+			row.more:SetTextColor(1, 1, 1)
 			row.more:Show()
 		else
 			slot = slot + 1

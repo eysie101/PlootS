@@ -4,7 +4,7 @@ local ADDON = ...
 PlootS = PlootS or {}
 local PLS = PlootS
 
-PLS.VERSION = "2.0.0"
+PLS.VERSION = "2.0.1"
 PLS.PREFIX  = "PLOOTSH"
 PLS.SEP     = "\001"
 PLS.TTL     = 2400
@@ -580,6 +580,7 @@ function PLS:TopVote(rec)
 	return nil
 end
 
+PLS.ROLLS_SHOWN = 3
 function PLS:VoteLines(rec, maxLines)
 	local votes = self:SortedVotes(rec)
 	if #votes == 0 then return {} end
@@ -607,11 +608,18 @@ function PLS:VoteLines(rec, maxLines)
 	local pass = { kind = "pass", pass = passes, none = math.max(0, self:GroupSize() - #votes) }
 
 	local lines = {}
-	local room = (maxLines or #rolls + #sums + 1) - #sums - 1
-	local keep = #rolls
-	if keep > room then keep = math.max(0, room - 1) end
+	local keep = math.min(#rolls, math.max(self.ROLLS_SHOWN or 3, copies))
+	if maxLines then
+		local room = maxLines - #sums - 1
+		if keep < #rolls then room = room - 1 end
+		if keep > room then keep = math.max(0, room) end
+	end
 	for i = 1, keep do lines[#lines + 1] = { kind = "vote", entry = rolls[i] } end
-	if keep < #rolls then lines[#lines + 1] = { kind = "more", n = #rolls - keep } end
+	if keep < #rolls then
+		local names = {}
+		for i = keep + 1, #rolls do names[#names + 1] = rolls[i].name end
+		lines[#lines + 1] = { kind = "rest", names = names, n = #names }
+	end
 	for _, s in ipairs(sums) do lines[#lines + 1] = s end
 	lines[#lines + 1] = pass
 	return lines
