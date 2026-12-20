@@ -4,7 +4,7 @@ local ADDON = ...
 PlootS = PlootS or {}
 local PLS = PlootS
 
-PLS.VERSION = "2.0.3"
+PLS.VERSION = "2.0.4"
 PLS.PREFIX  = "PLOOTSH"
 PLS.SEP     = "\001"
 PLS.TTL     = 2400
@@ -2205,6 +2205,7 @@ function PLS:MarkXtra(rec, owner)
 	if not rec or not owner then return end
 	rec.xtra = rec.xtra or {}
 	rec.xtra[owner] = true
+	if rec.hist then rec.hist.x = true end
 end
 
 function PLS:EV_BONUS_ROLL_RESULT(kind, link)
@@ -2862,6 +2863,7 @@ function PLS:HistoryAdd(rec)
 		o = owners,
 		w = top and top.name or "",
 		c = top and top.choice or nil,
+		x = (rec.xtra and next(rec.xtra)) and true or nil,
 	}
 	rec.hist = entry
 	table.insert(h, entry)

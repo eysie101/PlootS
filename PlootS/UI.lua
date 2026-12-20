@@ -103,6 +103,24 @@ function UI:MakeButton(parent)
 	return b
 end
 
+local function XtraTag(parent)
+	local xt = CreateFrame("Frame", nil, parent)
+	xt:SetHeight(13)
+	xt.bg = Solid(xt, "BACKGROUND")
+	xt.bg:SetAllPoints(xt)
+	SetC(xt.bg, PLS.P.btn)
+	xt.top = Solid(xt, "ARTWORK")
+	xt.top:SetHeight(1)
+	xt.top:SetPoint("TOPLEFT", 0, 0)
+	xt.top:SetPoint("TOPRIGHT", 0, 0)
+	xt.top:SetVertexColor(PLS.P.gold[1], PLS.P.gold[2], PLS.P.gold[3], 0.55)
+	xt.label = xt:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+	xt.label:SetPoint("CENTER", 0, 0)
+	xt.label:SetTextColor(PLS.P.gold[1], PLS.P.gold[2], PLS.P.gold[3])
+	xt:Hide()
+	return xt
+end
+
 function UI:MakeRow()
 	local row = CreateFrame("Frame", nil, self.content)
 	row:SetWidth(W - 2)
@@ -136,21 +154,7 @@ function UI:MakeRow()
 	row.name:SetJustifyH("LEFT")
 	row.name:SetWordWrap(false)
 
-	local xt = CreateFrame("Frame", nil, row)
-	xt:SetHeight(13)
-	xt.bg = Solid(xt, "BACKGROUND")
-	xt.bg:SetAllPoints(xt)
-	SetC(xt.bg, PLS.P.btn)
-	xt.top = Solid(xt, "ARTWORK")
-	xt.top:SetHeight(1)
-	xt.top:SetPoint("TOPLEFT", 0, 0)
-	xt.top:SetPoint("TOPRIGHT", 0, 0)
-	xt.top:SetVertexColor(PLS.P.gold[1], PLS.P.gold[2], PLS.P.gold[3], 0.55)
-	xt.label = xt:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-	xt.label:SetPoint("CENTER", 0, 0)
-	xt.label:SetTextColor(PLS.P.gold[1], PLS.P.gold[2], PLS.P.gold[3])
-	xt:Hide()
-	row.xtraTag = xt
+	row.xtraTag = XtraTag(row)
 
 	row.byLabel = row:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
 	row.byLabel:SetPoint("TOPLEFT", PAD + 40, -24)
@@ -1699,6 +1703,8 @@ function PLS.UI:HistoryRow(i)
 	row.name:SetWidth(self:HW() - 8 - 2 * HPAD - 32)
 	row.name:SetJustifyH("LEFT")
 
+	row.xtraTag = XtraTag(row)
+
 	row.sub = row:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
 	row.sub:SetPoint("TOPLEFT", HPAD + 32, -23)
 	row.sub:SetWidth(self:HW() - 8 - 2 * HPAD - 32 - 70)
@@ -1900,8 +1906,23 @@ function PLS.UI:RefreshHistory(scrollOnly)
 			row.icon.tex:SetTexture(e.ic or "Interface\\Icons\\INV_Misc_QuestionMark")
 			row.icon.link = e.i and ("item:" .. tostring(e.i) .. ":0:0:0:0:0:0:0:80") or nil
 
-			row.name:SetText(PLS.ShortName(e.n or "?", 44))
+			local nameText = PLS.ShortName(e.n or "?", 44)
+			row.name:SetText(nameText)
 			row.name:SetTextColor(r, g, b)
+
+			local xt = row.xtraTag
+			if e.x then
+				local room = self:HW() - 8 - 2 * HPAD - 32 - 40
+				row.name:SetWidth(room)
+				local nameW = math.min(TextWidth(row.name, nameText), room)
+				xt.label:SetText("xtra")
+				xt:SetWidth(32)
+				xt:ClearAllPoints()
+				xt:SetPoint("LEFT", row, "TOPLEFT", HPAD + 32 + nameW + 8, -14)
+				xt:Show()
+			else
+				xt:Hide()
+			end
 
 			local holders = {}
 			for nm in tostring(e.o or ""):gmatch("[^,]+") do
