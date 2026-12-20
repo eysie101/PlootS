@@ -4,7 +4,7 @@ local ADDON = ...
 PlootS = PlootS or {}
 local PLS = PlootS
 
-PLS.VERSION = "2.0.4"
+PLS.VERSION = "2.0.5"
 PLS.PREFIX  = "PLOOTSH"
 PLS.SEP     = "\001"
 PLS.TTL     = 2400
@@ -2205,7 +2205,20 @@ function PLS:MarkXtra(rec, owner)
 	if not rec or not owner then return end
 	rec.xtra = rec.xtra or {}
 	rec.xtra[owner] = true
-	if rec.hist then rec.hist.x = true end
+	if rec.hist then rec.hist.x = self:XtraCount(rec) end
+end
+
+function PLS:XtraCount(rec)
+	local n = 0
+	if rec and rec.xtra then
+		for _ in pairs(rec.xtra) do n = n + 1 end
+	end
+	return n
+end
+
+function PLS.XtraLabel(n, copies)
+	if type(n) == "number" and n >= 1 and n < (copies or 1) then return n .. "x xtra" end
+	return "xtra"
 end
 
 function PLS:EV_BONUS_ROLL_RESULT(kind, link)
@@ -2850,6 +2863,7 @@ function PLS:HistoryAdd(rec)
 	local h = self:History()
 	local owners = table.concat(rec.ownerList or { rec.owner or "?" }, ", ")
 	local top = self:TopVote(rec)
+	local xn = self:XtraCount(rec)
 	local entry = {
 		t = self:Now(),
 		z = GetRealZoneText and (GetRealZoneText() or "") or "",
@@ -2863,7 +2877,7 @@ function PLS:HistoryAdd(rec)
 		o = owners,
 		w = top and top.name or "",
 		c = top and top.choice or nil,
-		x = (rec.xtra and next(rec.xtra)) and true or nil,
+		x = xn > 0 and xn or nil,
 	}
 	rec.hist = entry
 	table.insert(h, entry)

@@ -314,6 +314,11 @@ local function TextWidth(fs, text)
 end
 UI.TextWidth = TextWidth
 
+local function XtraWidth(xt, text)
+	if text == "xtra" then return 32 end
+	return math.max(32, math.ceil(TextWidth(xt.label, text)) + 10)
+end
+
 local function NameListText(names, width)
 	local per = math.max(1, width / 5.5)
 	local budget = per * NAME_LINES - 8
@@ -410,11 +415,14 @@ function UI:UpdateRow(row, rec)
 	row.name:SetTextColor(r, g, b)
 
 	local xt = row.xtraTag
-	if rec.xtra and next(rec.xtra) then
-		xt.label:SetText("xtra")
-		row.name:SetWidth(nameRoom - 40)
-		local nameW = math.min(TextWidth(row.name, itemText), nameRoom - 40)
-		xt:SetWidth(32)
+	local xn = PLS:XtraCount(rec)
+	if xn > 0 then
+		local xtext = PLS.XtraLabel(xn, rec.count or 1)
+		xt.label:SetText(xtext)
+		local tagW = XtraWidth(xt, xtext)
+		row.name:SetWidth(nameRoom - tagW - 8)
+		local nameW = math.min(TextWidth(row.name, itemText), nameRoom - tagW - 8)
+		xt:SetWidth(tagW)
 		xt:ClearAllPoints()
 		xt:SetPoint("LEFT", row, "TOPLEFT", PAD + 40 + nameW + 8, -15)
 		xt:Show()
@@ -1910,13 +1918,21 @@ function PLS.UI:RefreshHistory(scrollOnly)
 			row.name:SetText(nameText)
 			row.name:SetTextColor(r, g, b)
 
+			local holders = {}
+			for nm in tostring(e.o or ""):gmatch("[^,]+") do
+				nm = nm:match("^%s*(.-)%s*$")
+				if nm ~= "" then holders[#holders + 1] = nm end
+			end
+
 			local xt = row.xtraTag
 			if e.x then
-				local room = self:HW() - 8 - 2 * HPAD - 32 - 40
+				local xtext = PLS.XtraLabel(e.x, #holders)
+				xt.label:SetText(xtext)
+				local tagW = XtraWidth(xt, xtext)
+				local room = self:HW() - 8 - 2 * HPAD - 32 - tagW - 8
 				row.name:SetWidth(room)
 				local nameW = math.min(TextWidth(row.name, nameText), room)
-				xt.label:SetText("xtra")
-				xt:SetWidth(32)
+				xt:SetWidth(tagW)
 				xt:ClearAllPoints()
 				xt:SetPoint("LEFT", row, "TOPLEFT", HPAD + 32 + nameW + 8, -14)
 				xt:Show()
@@ -1924,11 +1940,6 @@ function PLS.UI:RefreshHistory(scrollOnly)
 				xt:Hide()
 			end
 
-			local holders = {}
-			for nm in tostring(e.o or ""):gmatch("[^,]+") do
-				nm = nm:match("^%s*(.-)%s*$")
-				if nm ~= "" then holders[#holders + 1] = nm end
-			end
 			row.sub:SetText(#holders > 0 and ("looted by " .. ColoredNames(holders, #holders)) or "")
 			row.win:SetText(e.w ~= "" and e.w or "")
 			if e.w and e.w ~= "" then row.win:SetTextColor(PLS:ClassColor(e.w)) end
