@@ -4,7 +4,7 @@ local ADDON = ...
 PlootS = PlootS or {}
 local PLS = PlootS
 
-PLS.VERSION = "2.0.5"
+PLS.VERSION = "2.0.6"
 PLS.PREFIX  = "PLOOTSH"
 PLS.SEP     = "\001"
 PLS.TTL     = 2400
@@ -2164,8 +2164,11 @@ end
 PLS.KILL_LATE = 5
 function PLS:MarkKill(name, guid, rank, late)
 	local now = self:Now()
-	if not (self.lastKill and (now - self.lastKill) < 15) then
+	local same = self.lastKill and ((now - self.lastKill) < 15
+		or (self.killFight ~= nil and self.killFight == self.fightStartAt and self:KillWindow()))
+	if not same then
 		self.lastKill = now
+		self.killFight = self.fightStartAt
 	end
 	self.combatSinceKill = false
 	if self.batchKill ~= self.lastKill and self.lineRunEnd
@@ -2173,15 +2176,20 @@ function PLS:MarkKill(name, guid, rank, late)
 		self.batchKill, self.batchAt = self.lastKill, self.lineRunStart
 	end
 	self:GuessBoss(name, guid, rank or 1)
-	local open
+	local open, mine
 	for _, k in ipairs(self.order) do
 		local r = self.records[k]
 		if r and not r.shared and not r.replayed
 			and (now - r.created) <= (late or self.KILL_LATE or 5) then
 			if self.HistoryAdd and not r.hist then self:HistoryAdd(r) end
-			if not r.test and not self:ClassHides(r) then open = true end
+			if not r.test then
+				if self.bossGuess then r.boss = self.bossGuess end
+				mine = true
+				if not self:ClassHides(r) then open = true end
+			end
 		end
 	end
+	if mine and self.lastBatch then self.lastBatchKill = self.lastKill end
 	if open then self:OpenByItself() end
 end
 
@@ -2387,6 +2395,39 @@ function PLS:FightLootKill(late)
 	return true
 end
 
+PLS.BURST_NAMES = 3
+PLS.BURST_SPAN  = 0.75
+PLS.burstNames = {}
+function PLS:LootBurstKill(id, owner, msg)
+	if self:WasRolled(id) then return false end
+	local _, _, quality = GetItemInfo(id)
+	if not quality then
+		quality = self.LINK_QUALITY[(msg:match("|c%x%x(%x%x%x%x%x%x)|Hitem:") or ""):lower()]
+	end
+	if not quality or quality < 4 then return false end
+	local t, names = GetTime(), self.burstNames
+	if not (self.burstAt and (t - self.burstAt) <= self.BURST_SPAN) then
+		for k in pairs(names) do names[k] = nil end
+		self.burstAt, self.burstN = t, 0
+	end
+	if not names[owner] then
+		names[owner] = true
+		self.burstN = self.burstN + 1
+	end
+	if self.burstN < self.BURST_NAMES then return false end
+	if self:KillWindow() or not InInstance() then return false end
+	if self.lastKill and self.fightStartAt and self.lastKill >= self.fightStartAt then return false end
+	local enc = self.fightSeen
+	if not enc and self.prevEnc and self.prevEncAt
+		and (self:Now() - self.prevEncAt) <= (self.FIGHT_LOOT or 120) then
+		enc = self.prevEnc
+	end
+	if not enc then return false end
+	self.prevEnc, self.prevEncAt = nil, nil
+	self:MarkKill(enc, nil, 2)
+	return true
+end
+
 function PLS:GroupInCombat()
 	if self.selfCombat then return true end
 	local f = UnitAffectingCombat
@@ -2420,6 +2461,7 @@ function PLS:FightStart()
 	self.bossRank = 0
 	self.inFight = true
 	self.fightSeen = nil
+	self.prevEnc, self.prevEncAt = self.pendingEnc, self.pendingEncAt
 	self.pendingEnc, self.pendingEncAt = nil, nil
 end
 
@@ -2926,6 +2968,7 @@ function PLS:HistoryCount()
 end
 
 local LINK_QUALITY = { ["9d9d9d"] = 0, ["ffffff"] = 1, ["1eff00"] = 2, ["0070dd"] = 3, ["a335ee"] = 4, ["ff8000"] = 5 }
+PLS.LINK_QUALITY = LINK_QUALITY
 
 function PLS:RolledEntry(itemID, winner, link)
 	itemID = tonumber(itemID)

@@ -212,6 +212,7 @@ function PLS:OnLootMessage(msg)
 	if self:CheckRollLine(msg) then return end
 	local owner, id = self:ParseLootLine(msg)
 	if not owner then return end
+	if self.LootBurstKill then self:LootBurstKill(id, owner, msg) end
 	local xtra = self.LootLineTiming and self:LootLineTiming()
 	if self.TakeBonusPending and self:TakeBonusPending(id, owner) then xtra = true end
 	if self:WasRolled(id) then return end
