@@ -4,7 +4,7 @@ local ADDON = ...
 PlootS = PlootS or {}
 local PLS = PlootS
 
-PLS.VERSION = "2.0.6"
+PLS.VERSION = "2.0.7"
 PLS.PREFIX  = "PLOOTSH"
 PLS.SEP     = "\001"
 PLS.TTL     = 2400
@@ -361,7 +361,8 @@ function PLS:HasRecent(itemID, owner, seconds)
 	return false
 end
 
-PLS.NEVER_SHOWN = { [34057] = true, [131010] = true, [133066] = true, [45038] = true,
+PLS.NEVER_SHOWN = { [34057] = true, [131009] = true, [131010] = true, [131011] = true,
+	[131012] = true, [315001] = true, [133066] = true, [45038] = true,
 	[45857] = true, [45506] = true }
 
 PLS.LOG_ONLY = { [133066] = true, [45038] = true }
